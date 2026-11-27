@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { findStudentByMatric, listGroups, listSettings } from '@/lib/api'
 import { isLastYear } from '@/lib/departments'
 import aapolyLogo from '@/assets/aapolys.webp'
+import tops from '@/assets/tops.jpeg'
 import itcLogo from '@/assets/ijebu.png'
 
 const route = useRoute()
@@ -182,6 +183,7 @@ function download() {
         <!-- Logos -->
         <div class="logos">
           <img :src="itcLogo" alt="ITC" class="logo" />
+          <img :src="tops" alt="Techie OnPlatform" class="logo logo-round" />
           <img :src="aapolyLogo" alt="AAPOLY" class="logo" />
         </div>
 
@@ -353,6 +355,14 @@ function download() {
   height: 98px;
   width: auto;
   object-fit: contain;
+}
+/* tops.jpeg is a lime disc on a black square with a dark glow; crop to the disc
+   so no dark corners show on the white certificate. */
+.logo-round {
+  width: 92px;
+  height: 92px;
+  object-fit: cover;
+  clip-path: circle(45.5% at 50% 50%);
 }
 
 .title {
