@@ -19,6 +19,8 @@ const certProgram = ref(
 // Certificate download fee per cohort, in whole Naira. Blank = not set (payment blocked).
 const certFeeCurrent = ref('')
 const certFeeLast = ref('')
+// Title printed under the middle (third) signature on the certificate.
+const thirdSigTitle = ref('')
 
 const unassigned = computed(
   () => students.value.filter((s) => !s.group_id).length
@@ -50,6 +52,7 @@ onMounted(async () => {
     certProgram.value = st.certificate_program || certProgram.value
     certFeeCurrent.value = st.certificate_fee_current || ''
     certFeeLast.value = st.certificate_fee_last || ''
+    thirdSigTitle.value = st.signature_third_title || ''
   } catch (err) {
     toast.error(err.message || 'Could not load dashboard data.')
   } finally {
@@ -108,12 +111,14 @@ async function saveCertSettings() {
       setSetting('certificate_date', certDate.value),
       setSetting('certificate_program', certProgram.value),
       setSetting('certificate_fee_current', fees.certificate_fee_current),
-      setSetting('certificate_fee_last', fees.certificate_fee_last)
+      setSetting('certificate_fee_last', fees.certificate_fee_last),
+      setSetting('signature_third_title', thirdSigTitle.value.trim())
     ])
     settings.value = {
       ...settings.value,
       certificate_date: certDate.value,
       certificate_program: certProgram.value,
+      signature_third_title: thirdSigTitle.value.trim(),
       ...fees
     }
     toast.success('Certificate settings saved.')
@@ -207,6 +212,25 @@ async function saveCertSettings() {
             accept="image/*"
             :disabled="savingSig"
             @change="(e) => uploadSignature('signature_itc', 'ITC', e)"
+          />
+        </div>
+
+        <div class="sig-box">
+          <label class="sig-label">Third signatory (middle of certificate)</label>
+          <input
+            v-model="thirdSigTitle"
+            class="input"
+            placeholder="Title printed under the signature"
+          />
+          <div class="sig-preview">
+            <img v-if="settings.signature_third" :src="settings.signature_third" alt="Third signature" />
+            <span v-else class="placeholder">No signature uploaded</span>
+          </div>
+          <input
+            type="file"
+            accept="image/*"
+            :disabled="savingSig"
+            @change="(e) => uploadSignature('signature_third', 'Third', e)"
           />
         </div>
       </div>
