@@ -2,16 +2,52 @@
 import { computed, onMounted, ref } from 'vue'
 import BaseButton from '@/components/BaseButton.vue'
 import ConfigNotice from '@/components/ConfigNotice.vue'
-import { listAttendance, listStudents, setAttendance } from '@/lib/api'
+import {
+  listAttendance,
+  listSessionAttendance,
+  listStudents,
+  setAttendance,
+  setSessionAttendance
+} from '@/lib/api'
 import { compareMatricNumbers, departmentFromMatric, isLastYear } from '@/lib/departments'
 import { toast } from '@/lib/toast'
 
 const WEEKS = Array.from({ length: 12 }, (_, i) => i + 1)
 
+// Training runs 12 weeks from Monday 14 Sept 2026.
+// Each week has 3 sessions: Mon (Virtual), Tue (Virtual), Thu (Physical).
+const TRAINING_START = new Date(2026, 8, 14) // 14 Sept 2026 (month is 0-based)
+const SESSION_PLAN = [
+  { no: 1, dayOffset: 0, mode: 'virtual', weekday: 'Mon' },
+  { no: 2, dayOffset: 1, mode: 'virtual', weekday: 'Tue' },
+  { no: 3, dayOffset: 3, mode: 'physical', weekday: 'Thu' }
+]
+
+const SESSIONS = WEEKS.flatMap((week) =>
+  SESSION_PLAN.map((plan) => {
+    const date = new Date(TRAINING_START)
+    date.setDate(date.getDate() + (week - 1) * 7 + plan.dayOffset)
+    return {
+      key: `${week}:${plan.no}`,
+      week,
+      no: plan.no,
+      mode: plan.mode,
+      weekday: plan.weekday,
+      date,
+      label: date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
+      fullLabel: date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+    }
+  })
+)
+
 const students = ref([])
 const attendance = ref([])
+const sessionAttendance = ref([])
 const loading = ref(true)
 const saving = ref(false)
+
+// 'weekly' keeps the original 12-week grid; 'sessions' adds the per-date detail.
+const view = ref('weekly')
 
 // '' until a year is picked; marking is gated behind this choice.
 const yearFilter = ref('')
@@ -37,6 +73,17 @@ const byKey = computed(() => {
 const presentCount = (studentId) =>
   WEEKS.filter((w) => byKey.value[`${studentId}:${w}`]).length
 
+const sessionKey = computed(() => {
+  const map = {}
+  for (const row of sessionAttendance.value) {
+    map[`${row.student_id}:${row.week}:${row.session_no}`] = row.present
+  }
+  return map
+})
+
+const sessionPresentCount = (studentId) =>
+  SESSIONS.filter((s) => sessionKey.value[`${studentId}:${s.week}:${s.no}`]).length
+
 async function load() {
   try {
     const [s, a] = await Promise.all([listStudents(), listAttendance()])
@@ -46,6 +93,12 @@ async function load() {
     attendance.value = a || []
   } catch (err) {
     toast.error(err.message || 'Could not load attendance.')
+  }
+  // Session table is added by a later migration; keep the page usable until then.
+  try {
+    sessionAttendance.value = (await listSessionAttendance()) || []
+  } catch {
+    sessionAttendance.value = []
   } finally {
     loading.value = false
   }
@@ -78,10 +131,53 @@ async function markAllPresent(week) {
   }
 }
 
+async function toggleSession(student, session) {
+  const key = `${student.id}:${session.week}:${session.no}`
+  const next = !sessionKey.value[key]
+  // Optimistic update.
+  sessionAttendance.value = sessionAttendance.value.filter(
+    (r) => !(r.student_id === student.id && r.week === session.week && r.session_no === session.no)
+  )
+  sessionAttendance.value.push({
+    student_id: student.id,
+    week: session.week,
+    session_no: session.no,
+    present: next
+  })
+  try {
+    await setSessionAttendance(student.id, session.week, session.no, next)
+  } catch (err) {
+    toast.error(err.message || 'Could not save session attendance.')
+    load()
+  }
+}
+
+async function markSessionPresent(session) {
+  saving.value = true
+  try {
+    await Promise.all(
+      cohortStudents.value.map((s) => setSessionAttendance(s.id, session.week, session.no, true))
+    )
+    await load()
+    toast.success(
+      `${session.weekday} ${session.fullLabel} marked present for all ${cohortStudents.value.length} students.`
+    )
+  } catch (err) {
+    toast.error(err.message || 'Could not mark session attendance.')
+  } finally {
+    saving.value = false
+  }
+}
+
 const totalPresent = computed(() =>
   cohortStudents.value.reduce((sum, s) => sum + presentCount(s.id), 0)
 )
 const totalPossible = computed(() => cohortStudents.value.length * WEEKS.length)
+
+const sessionTotalPresent = computed(() =>
+  cohortStudents.value.reduce((sum, s) => sum + sessionPresentCount(s.id), 0)
+)
+const sessionTotalPossible = computed(() => cohortStudents.value.length * SESSIONS.length)
 
 /** Escapes a single CSV cell (quotes anything containing a comma, quote or newline). */
 function csvCell(value) {
@@ -89,39 +185,70 @@ function csvCell(value) {
   return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str
 }
 
-/** Downloads the current cohort's attendance as a CSV sheet (opens in Excel / Google Sheets). */
+/** Downloads the active view as a CSV sheet (opens in Excel / Google Sheets). */
 function exportSheet() {
   if (!yearFilter.value || !cohortStudents.value.length) return
   exporting.value = true
   try {
-    const header = [
-      'Student',
-      'Matric Number',
-      'Department',
-      ...WEEKS.map((w) => `Week ${w}`),
-      'Total Present',
-      'Attendance %'
-    ]
-    const rows = cohortStudents.value.map((s) => {
-      const present = presentCount(s.id)
-      return [
-        s.full_name,
-        s.matric_number,
-        departmentFromMatric(s.matric_number) || '',
-        ...WEEKS.map((w) => (byKey.value[`${s.id}:${w}`] ? 'Present' : 'Absent')),
-        present,
-        Math.round((present / WEEKS.length) * 100)
+    const cohort = yearFilter.value === 'last' ? 'last-year' : 'this-year'
+    const stamp = new Date().toISOString().slice(0, 10)
+    let header
+    let rows
+    let filename
+
+    if (view.value === 'sessions') {
+      header = [
+        'Student',
+        'Matric Number',
+        'Department',
+        ...SESSIONS.map((s) => `W${s.week} ${s.weekday} ${s.fullLabel} (${s.mode})`),
+        'Total Present',
+        'Attendance %'
       ]
-    })
+      rows = cohortStudents.value.map((s) => {
+        const present = sessionPresentCount(s.id)
+        return [
+          s.full_name,
+          s.matric_number,
+          departmentFromMatric(s.matric_number) || '',
+          ...SESSIONS.map((sess) =>
+            sessionKey.value[`${s.id}:${sess.week}:${sess.no}`] ? 'Present' : 'Absent'
+          ),
+          present,
+          Math.round((present / SESSIONS.length) * 100)
+        ]
+      })
+      filename = `attendance-sessions-${cohort}-${stamp}.csv`
+    } else {
+      header = [
+        'Student',
+        'Matric Number',
+        'Department',
+        ...WEEKS.map((w) => `Week ${w}`),
+        'Total Present',
+        'Attendance %'
+      ]
+      rows = cohortStudents.value.map((s) => {
+        const present = presentCount(s.id)
+        return [
+          s.full_name,
+          s.matric_number,
+          departmentFromMatric(s.matric_number) || '',
+          ...WEEKS.map((w) => (byKey.value[`${s.id}:${w}`] ? 'Present' : 'Absent')),
+          present,
+          Math.round((present / WEEKS.length) * 100)
+        ]
+      })
+      filename = `attendance-weekly-${cohort}-${stamp}.csv`
+    }
+
     const csv = [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')
     // Prepend a BOM so Excel reads the file as UTF-8.
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
-    const cohort = yearFilter.value === 'last' ? 'last-year' : 'this-year'
-    const stamp = new Date().toISOString().slice(0, 10)
     const link = document.createElement('a')
     link.href = url
-    link.download = `attendance-${cohort}-${stamp}.csv`
+    link.download = filename
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
@@ -148,9 +275,31 @@ onMounted(load)
         </p>
       </div>
       <div class="head-actions">
-        <p v-if="yearFilter" class="muted rate">
+        <div class="view-tabs" role="tablist">
+          <button
+            type="button"
+            class="view-tab"
+            :class="{ active: view === 'weekly' }"
+            @click="view = 'weekly'"
+          >
+            Weekly
+          </button>
+          <button
+            type="button"
+            class="view-tab"
+            :class="{ active: view === 'sessions' }"
+            @click="view = 'sessions'"
+          >
+            Sessions (P/V)
+          </button>
+        </div>
+        <p v-if="yearFilter && view === 'weekly'" class="muted rate">
           {{ totalPresent }} / {{ totalPossible }} check-ins
           ({{ totalPossible ? Math.round((totalPresent / totalPossible) * 100) : 0 }}%)
+        </p>
+        <p v-else-if="yearFilter" class="muted rate">
+          {{ sessionTotalPresent }} / {{ sessionTotalPossible }} sessions
+          ({{ sessionTotalPossible ? Math.round((sessionTotalPresent / sessionTotalPossible) * 100) : 0 }}%)
         </p>
         <BaseButton
           variant="secondary"
@@ -203,7 +352,8 @@ onMounted(load)
     </p>
 
     <div v-else class="table-wrap">
-      <table class="table">
+      <!-- Weekly overview (unchanged) -->
+      <table v-if="view === 'weekly'" class="table">
         <thead>
           <tr>
             <th class="sticky">Student</th>
@@ -238,6 +388,56 @@ onMounted(load)
               />
             </td>
             <td class="count">{{ presentCount(student.id) }}/{{ WEEKS.length }}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- Per-session detail: 3 dated sessions per week (Mon/Tue virtual, Thu physical) -->
+      <table v-else class="table table-sessions">
+        <thead>
+          <tr>
+            <th class="sticky" rowspan="2">Student</th>
+            <th v-for="week in WEEKS" :key="week" :colspan="SESSION_PLAN.length" class="week-group">
+              Week {{ week }}
+            </th>
+            <th class="count" rowspan="2">Count</th>
+          </tr>
+          <tr>
+            <template v-for="session in SESSIONS" :key="session.key">
+              <th class="session-head">
+                <button
+                  type="button"
+                  class="session-btn"
+                  :title="`${session.weekday} ${session.fullLabel} — ${session.mode} · click to mark all present`"
+                  @click="markSessionPresent(session)"
+                >
+                  <span class="session-date">{{ session.weekday }} {{ session.label }}</span>
+                  <span class="mode" :class="session.mode">
+                    {{ session.mode === 'physical' ? 'P · physical' : 'V · virtual' }}
+                  </span>
+                </button>
+              </th>
+            </template>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="student in cohortStudents" :key="student.id">
+            <td class="sticky">
+              <span class="name">{{ student.full_name }}</span>
+              <span class="faint matric">
+                {{ student.matric_number }}<template v-if="departmentFromMatric(student.matric_number)"> · {{ departmentFromMatric(student.matric_number) }}</template>
+              </span>
+            </td>
+            <td v-for="session in SESSIONS" :key="session.key" class="cell">
+              <button
+                type="button"
+                class="dot"
+                :class="{ on: sessionKey[`${student.id}:${session.week}:${session.no}`] }"
+                :title="`${student.full_name} · ${session.weekday} ${session.fullLabel} (${session.mode}) — ${sessionKey[`${student.id}:${session.week}:${session.no}`] ? 'Present' : 'Absent'}`"
+                @click="toggleSession(student, session)"
+              />
+            </td>
+            <td class="count">{{ sessionPresentCount(student.id) }}/{{ SESSIONS.length }}</td>
           </tr>
         </tbody>
       </table>
@@ -277,6 +477,29 @@ onMounted(load)
 }
 .head-actions p {
   margin: 0;
+}
+
+.view-tabs {
+  display: inline-flex;
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  padding: 3px;
+  gap: 2px;
+}
+.view-tab {
+  border: none;
+  background: transparent;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--faint);
+  border-radius: calc(var(--radius-sm) - 2px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.view-tab.active {
+  background: var(--brand, #2563eb);
+  color: #fff;
 }
 
 .choose {
@@ -406,5 +629,51 @@ thead .sticky {
 .count {
   font-weight: 600;
   color: var(--muted);
+}
+
+/* Session detail table */
+.week-group {
+  border-left: 2px solid var(--border);
+}
+.session-head {
+  border-left: 1px solid var(--border);
+  padding: 6px 4px;
+}
+.session-btn {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 4px;
+  border-radius: var(--radius-sm);
+}
+.session-btn:hover {
+  background: var(--surface);
+}
+.session-date {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.mode {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 1px 5px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.mode.virtual {
+  background: rgba(37, 99, 235, 0.14);
+  color: #2563eb;
+}
+.mode.physical {
+  background: rgba(46, 125, 50, 0.16);
+  color: #2e7d32;
 }
 </style>

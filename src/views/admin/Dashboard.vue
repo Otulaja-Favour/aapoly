@@ -152,7 +152,7 @@ async function saveCertSettings() {
       </RouterLink>
       <RouterLink class="action card" :to="{ name: 'admin-attendance' }">
         <h3>Attendance</h3>
-        <p class="muted">Track weekly attendance for all 12 weeks.</p>
+        <p class="muted">Track weekly and per-session (physical/virtual) attendance.</p>
         <span class="cta">Open →</span>
       </RouterLink>
       <RouterLink class="action card" :to="{ name: 'admin-projects' }">

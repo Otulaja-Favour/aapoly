@@ -142,6 +142,23 @@ export async function setAttendance(studentId, week, present) {
   )
 }
 
+/** Per-session attendance — 3 sessions per week (Mon/Tue virtual, Thu physical). */
+export async function listSessionAttendance() {
+  return unwrap(await afribase.from('class_session_attendance').select())
+}
+
+/** Sets attendance for a (student, week, session) row, inserting if missing. */
+export async function setSessionAttendance(studentId, week, sessionNo, present) {
+  return unwrap(
+    await afribase
+      .from('class_session_attendance')
+      .upsert(
+        { student_id: studentId, week, session_no: sessionNo, present },
+        { onConflict: 'student_id,week,session_no' }
+      )
+  )
+}
+
 /* ------------------------------------------------------------------- settings */
 
 export async function listSettings() {

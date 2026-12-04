@@ -42,3 +42,24 @@ grant select, insert, update, delete on public.class_attendance to anon;
 grant select, insert, update, delete on public.class_settings   to anon;
 
 -- The existing class_students / class_groups grants already cover the new columns.
+
+-- 5) Per-session attendance — 3 sessions per week (Mon + Tue virtual, Thu physical).
+--    One row per (student, week, session_no). The weekly class_attendance table above
+--    is kept as-is; this only adds the finer-grained per-date detail.
+create table if not exists public.class_session_attendance (
+  id         uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.class_students (id) on delete cascade,
+  week       integer not null check (week between 1 and 12),
+  session_no integer not null check (session_no between 1 and 3),
+  present    boolean not null default false,
+  created_at timestamptz not null default now(),
+  unique (student_id, week, session_no)
+);
+create index if not exists class_session_attendance_student_idx on public.class_session_attendance (student_id);
+
+alter table public.class_session_attendance enable row level security;
+
+drop policy if exists "anon write class_session_attendance" on public.class_session_attendance;
+create policy "anon write class_session_attendance" on public.class_session_attendance for all to anon using (true) with check (true);
+
+grant select, insert, update, delete on public.class_session_attendance to anon;
