@@ -381,7 +381,7 @@ onMounted(load)
           :disabled="!yearFilter || !cohortStudents.length"
           @click="confirmReset = true"
         >
-          Reset
+          Reset attendance
         </BaseButton>
         <BaseButton
           variant="secondary"
