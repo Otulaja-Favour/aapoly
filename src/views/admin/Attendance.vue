@@ -73,6 +73,16 @@ const cohortStudents = computed(() =>
     yearFilter.value === 'last' ? isLastYear(s.matric_number) : !isLastYear(s.matric_number)
   )
 )
+// Quick search so a single student can be found and marked without scrolling.
+const search = ref('')
+const visibleStudents = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  if (!q) return cohortStudents.value
+  return cohortStudents.value.filter(
+    (s) =>
+      s.full_name.toLowerCase().includes(q) || s.matric_number.toLowerCase().includes(q)
+  )
+})
 const yearCounts = computed(() => ({
   current: students.value.filter((s) => !isLastYear(s.matric_number)).length,
   last: students.value.filter((s) => isLastYear(s.matric_number)).length
@@ -333,6 +343,12 @@ async function resetAttendance() {
   }
 }
 
+/** Switches cohort and clears any active search. */
+function selectYear(value) {
+  yearFilter.value = value
+  search.value = ''
+}
+
 onMounted(load)
 </script>
 
@@ -401,26 +417,52 @@ onMounted(load)
         <p v-if="!yearFilter" class="muted">Pick a year to load its attendance sheet.</p>
         <p v-else class="muted">
           Marking <strong>{{ yearFilter === 'last' ? 'last year (HND)' : 'this year' }}</strong> ·
-          {{ cohortStudents.length }} student{{ cohortStudents.length === 1 ? '' : 's' }}
+          {{ cohortStudents.length }} student{{ cohortStudents.length === 1 ? '' : 's' }}<template v-if="search"> · showing {{ visibleStudents.length }}</template>
         </p>
       </div>
-      <div class="year-tabs" role="tablist">
-        <button
-          type="button"
-          class="year-tab"
-          :class="{ active: yearFilter === 'current' }"
-          @click="yearFilter = 'current'"
-        >
-          This year ({{ yearCounts.current }})
-        </button>
-        <button
-          type="button"
-          class="year-tab"
-          :class="{ active: yearFilter === 'last' }"
-          @click="yearFilter = 'last'"
-        >
-          Last year ({{ yearCounts.last }})
-        </button>
+      <div class="choose-actions">
+        <div v-if="yearFilter" class="search-box">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M21 21l-4.3-4.3" />
+          </svg>
+          <input
+            v-model="search"
+            class="search-input"
+            type="search"
+            placeholder="Search a name or matric…"
+            autocomplete="off"
+            spellcheck="false"
+            @keydown.esc="search = ''"
+          />
+          <button
+            v-if="search"
+            type="button"
+            class="search-clear"
+            aria-label="Clear search"
+            @click="search = ''"
+          >
+            ✕
+          </button>
+        </div>
+        <div class="year-tabs" role="tablist">
+          <button
+            type="button"
+            class="year-tab"
+            :class="{ active: yearFilter === 'current' }"
+            @click="selectYear('current')"
+          >
+            This year ({{ yearCounts.current }})
+          </button>
+          <button
+            type="button"
+            class="year-tab"
+            :class="{ active: yearFilter === 'last' }"
+            @click="selectYear('last')"
+          >
+            Last year ({{ yearCounts.last }})
+          </button>
+        </div>
       </div>
     </section>
 
@@ -431,6 +473,9 @@ onMounted(load)
     </p>
     <p v-else-if="!cohortStudents.length" class="muted pad-hint">
       No {{ yearFilter === 'last' ? 'last-year' : 'this-year' }} students in the class list.
+    </p>
+    <p v-else-if="!visibleStudents.length" class="muted pad-hint">
+      No students match “{{ search }}”.
     </p>
 
     <div v-else class="table-wrap">
@@ -454,7 +499,7 @@ onMounted(load)
           </tr>
         </thead>
         <tbody>
-          <tr v-for="student in cohortStudents" :key="student.id">
+          <tr v-for="student in visibleStudents" :key="student.id">
             <td class="sticky">
               <span class="name">{{ student.full_name }}</span>
               <span class="faint matric">
@@ -510,7 +555,7 @@ onMounted(load)
           </tr>
         </thead>
         <tbody>
-          <tr v-for="student in cohortStudents" :key="student.id">
+          <tr v-for="student in visibleStudents" :key="student.id">
             <td class="sticky">
               <span class="name">{{ student.full_name }}</span>
               <span class="faint matric">
@@ -622,6 +667,52 @@ onMounted(load)
 .choose-head p {
   margin: 0;
   font-size: 13.5px;
+}
+.choose-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--faint);
+}
+.search-box:focus-within {
+  border-color: var(--brand);
+  box-shadow: var(--ring);
+}
+.search-input {
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  padding: 9px 0;
+  width: 210px;
+}
+.search-input::-webkit-search-cancel-button {
+  display: none;
+}
+.search-clear {
+  border: none;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 4px;
+  line-height: 1;
+  border-radius: 999px;
+}
+.search-clear:hover {
+  color: var(--text);
 }
 .step-label {
   font-size: 12px;
@@ -833,6 +924,16 @@ onMounted(load)
   }
   .choose {
     padding: 14px 16px;
+  }
+  .choose-actions {
+    width: 100%;
+  }
+  .search-box {
+    width: 100%;
+  }
+  .search-input {
+    width: 100%;
+    flex: 1;
   }
   .year-tabs {
     width: 100%;
