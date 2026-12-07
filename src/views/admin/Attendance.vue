@@ -94,9 +94,6 @@ const byKey = computed(() => {
   return map
 })
 
-const presentCount = (studentId) =>
-  WEEKS.filter((w) => byKey.value[`${studentId}:${w}`]).length
-
 const sessionKey = computed(() => {
   const map = {}
   for (const row of sessionAttendance.value) {
@@ -104,6 +101,20 @@ const sessionKey = computed(() => {
   }
   return map
 })
+
+/** True when the student attended at least one session in that week. */
+const weekHasSession = (studentId, week) =>
+  SESSION_PLAN.some((p) => sessionKey.value[`${studentId}:${week}:${p.no}`])
+/** How many of the week's three sessions the student attended. */
+const weekSessionCount = (studentId, week) =>
+  SESSION_PLAN.filter((p) => sessionKey.value[`${studentId}:${week}:${p.no}`]).length
+/**
+ * The weekly grid and the session grid stay in step: a week reads as attended
+ * when it has a weekly row OR any of its three sessions marked present.
+ */
+const weekMarked = (studentId, week) =>
+  Boolean(byKey.value[`${studentId}:${week}`]) || weekHasSession(studentId, week)
+const presentCount = (studentId) => WEEKS.filter((w) => weekMarked(studentId, w)).length
 
 const sessionPresentCount = (studentId) =>
   SESSIONS.filter((s) => sessionKey.value[`${studentId}:${s.week}:${s.no}`]).length
@@ -158,16 +169,38 @@ async function load() {
 }
 
 async function toggle(student, week) {
-  const key = `${student.id}:${week}`
-  const next = !byKey.value[key]
-  // Optimistic update.
+  const next = !weekMarked(student.id, week)
+
+  // Optimistic: update the weekly row…
   attendance.value = attendance.value.filter((r) => !(r.student_id === student.id && r.week === week))
   attendance.value.push({ student_id: student.id, week, present: next })
+
+  // …and the week's three sessions, so both grids stay in step.
+  sessionAttendance.value = sessionAttendance.value.filter(
+    (r) => !(r.student_id === student.id && r.week === week)
+  )
+  for (const plan of SESSION_PLAN) {
+    sessionAttendance.value.push({
+      student_id: student.id,
+      week,
+      session_no: plan.no,
+      present: next
+    })
+  }
+
   try {
     await setAttendance(student.id, week, next)
   } catch (err) {
     toast.error(err.message || 'Could not save attendance.')
     load()
+    return
+  }
+  try {
+    await Promise.all(
+      SESSION_PLAN.map((plan) => setSessionAttendance(student.id, week, plan.no, next))
+    )
+  } catch {
+    // Session table may not exist yet; the weekly mark is still saved.
   }
 }
 
@@ -175,6 +208,15 @@ async function markAllPresent(week) {
   saving.value = true
   try {
     await Promise.all(cohortStudents.value.map((s) => setAttendance(s.id, week, true)))
+    try {
+      await Promise.all(
+        cohortStudents.value.flatMap((s) =>
+          SESSION_PLAN.map((plan) => setSessionAttendance(s.id, week, plan.no, true))
+        )
+      )
+    } catch {
+      // Session table may not exist yet; the weekly marks are still saved.
+    }
     await load()
     toast.success(`Week ${week} marked present for all ${cohortStudents.value.length} students.`)
   } catch (err) {
@@ -510,8 +552,19 @@ onMounted(load)
               <button
                 type="button"
                 class="dot"
-                :class="{ on: byKey[`${student.id}:${week}`] }"
-                :title="`${student.full_name} · Week ${week} — ${byKey[`${student.id}:${week}`] ? 'Present' : 'Absent'}`"
+                :class="{
+                  on: weekMarked(student.id, week),
+                  partial:
+                    weekSessionCount(student.id, week) > 0 &&
+                    weekSessionCount(student.id, week) < SESSION_PLAN.length
+                }"
+                :title="`${student.full_name} · Week ${week} — ${
+                  weekSessionCount(student.id, week)
+                    ? `${weekSessionCount(student.id, week)}/${SESSION_PLAN.length} sessions present`
+                    : weekMarked(student.id, week)
+                      ? 'Present'
+                      : 'Absent'
+                }`"
                 @click="toggle(student, week)"
               />
             </td>
@@ -840,6 +893,11 @@ onMounted(load)
 }
 .dot.on {
   background: var(--success, #2e7d32);
+  border-color: var(--success, #2e7d32);
+}
+/* Partially attended week: some — but not all — of the three sessions were marked. */
+.dot.partial {
+  background: #a7e3c1;
   border-color: var(--success, #2e7d32);
 }
 .count {
