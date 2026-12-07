@@ -3,6 +3,7 @@ import { computed, nextTick, ref } from 'vue'
 import BaseButton from '@/components/BaseButton.vue'
 import ConfigNotice from '@/components/ConfigNotice.vue'
 import Logo from '@/components/Logo.vue'
+import PoweredBy from '@/components/PoweredBy.vue'
 import {
   findStudentByMatric,
   listAttendance,
@@ -547,6 +548,13 @@ function reset() {
       </template>
     </main>
 
+    <footer class="site-footer">
+      <div class="wrap footer-inner">
+        <span class="muted">AAPoly · student portal</span>
+        <PoweredBy />
+      </div>
+    </footer>
+
     <Teleport to="body">
       <Transition name="fade">
         <div v-if="payOpen" class="pay-overlay" @click.self="paying || (payOpen = false)">
@@ -585,6 +593,8 @@ function reset() {
 <style scoped>
 .page {
   min-height: 100vh;
+  display: flex;
+  flex-direction: column;
 }
 
 .wrap {
@@ -628,11 +638,26 @@ function reset() {
 }
 
 .main {
+  flex: 1;
   padding-top: 40px;
   padding-bottom: 64px;
   display: flex;
   flex-direction: column;
   gap: 26px;
+}
+
+.site-footer {
+  border-top: 1px solid var(--border);
+  padding: 22px 0;
+  font-size: 13.5px;
+}
+
+.footer-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .head h1 {

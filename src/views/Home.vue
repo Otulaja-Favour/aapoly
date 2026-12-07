@@ -1,6 +1,7 @@
 <script setup>
 import ConfigNotice from '@/components/ConfigNotice.vue'
 import Logo from '@/components/Logo.vue'
+import PoweredBy from '@/components/PoweredBy.vue'
 </script>
 
 <template>
@@ -43,7 +44,10 @@ import Logo from '@/components/Logo.vue'
     </main>
 
     <footer class="footer">
-      <div class="wrap muted">AAPoly · class project assignments</div>
+      <div class="wrap footer-inner">
+        <span class="muted">AAPoly · class project assignments</span>
+        <PoweredBy />
+      </div>
     </footer>
   </div>
 </template>
@@ -180,5 +184,13 @@ import Logo from '@/components/Logo.vue'
   border-top: 1px solid var(--border);
   padding: 22px 0;
   font-size: 13.5px;
+}
+
+.footer-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 </style>
