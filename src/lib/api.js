@@ -129,6 +129,13 @@ export async function setGroupProjectApproved(groupId, approved) {
   )
 }
 
+/** Sets the group's project mark (out of 50). Pass null to clear it. */
+export async function setGroupProjectScore(groupId, score) {
+  return unwrap(
+    await afribase.from('class_groups').update({ project_score: score }).eq('id', groupId)
+  )
+}
+
 /* ----------------------------------------------------------------- attendance */
 
 export async function listAttendance() {
@@ -157,6 +164,18 @@ export async function setSessionAttendance(studentId, week, sessionNo, present) 
         { onConflict: 'student_id,week,session_no' }
       )
   )
+}
+
+/** Removes all weekly attendance rows for the given students (used by Reset). */
+export async function clearAttendance(studentIds) {
+  if (!studentIds.length) return []
+  return unwrap(await afribase.from('class_attendance').delete().in('student_id', studentIds))
+}
+
+/** Removes all per-session attendance rows for the given students (used by Reset). */
+export async function clearSessionAttendance(studentIds) {
+  if (!studentIds.length) return []
+  return unwrap(await afribase.from('class_session_attendance').delete().in('student_id', studentIds))
 }
 
 /* ------------------------------------------------------------------- settings */

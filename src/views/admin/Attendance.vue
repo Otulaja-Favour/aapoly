@@ -2,7 +2,10 @@
 import { computed, onMounted, ref } from 'vue'
 import BaseButton from '@/components/BaseButton.vue'
 import ConfigNotice from '@/components/ConfigNotice.vue'
+import ConfirmModal from '@/components/ConfirmModal.vue'
 import {
+  clearAttendance,
+  clearSessionAttendance,
   listAttendance,
   listSessionAttendance,
   listStudents,
@@ -10,9 +13,18 @@ import {
   setSessionAttendance
 } from '@/lib/api'
 import { compareMatricNumbers, departmentFromMatric, isLastYear } from '@/lib/departments'
+import {
+  ATTENDANCE_MAX,
+  attendanceMark,
+  attendancePassed,
+  countActiveWeeks,
+  SESSIONS_PER_WEEK,
+  TOTAL_SESSIONS,
+  WEEKS as WEEK_COUNT
+} from '@/lib/grading'
 import { toast } from '@/lib/toast'
 
-const WEEKS = Array.from({ length: 12 }, (_, i) => i + 1)
+const WEEKS = Array.from({ length: WEEK_COUNT }, (_, i) => i + 1)
 
 // Training runs 12 weeks from Monday 14 Sept 2026.
 // Each week has 3 sessions: Mon (Virtual), Tue (Virtual), Thu (Physical).
@@ -53,6 +65,8 @@ const view = ref('weekly')
 const yearFilter = ref('')
 
 const exporting = ref(false)
+const confirmReset = ref(false)
+const resetting = ref(false)
 
 const cohortStudents = computed(() =>
   students.value.filter((s) =>
@@ -83,6 +97,35 @@ const sessionKey = computed(() => {
 
 const sessionPresentCount = (studentId) =>
   SESSIONS.filter((s) => sessionKey.value[`${studentId}:${s.week}:${s.no}`]).length
+
+/** Week → sessions attended for one student, from the loaded session map. */
+const studentWeekCounts = (studentId) => {
+  const counts = {}
+  for (const s of SESSIONS) {
+    if (sessionKey.value[`${studentId}:${s.week}:${s.no}`]) {
+      counts[s.week] = (counts[s.week] || 0) + 1
+    }
+  }
+  return counts
+}
+/**
+ * Sessions attended, preferring the per-session grid. When a cohort is marked
+ * only on the weekly grid, each present week is treated as a full 3-session week
+ * so the 50-mark score still works.
+ */
+const studentSessionsPresent = (studentId) => {
+  const fromSessions = sessionPresentCount(studentId)
+  if (fromSessions > 0) return fromSessions
+  return Math.min(presentCount(studentId) * SESSIONS_PER_WEEK, TOTAL_SESSIONS)
+}
+const studentActiveWeeks = (studentId) => {
+  const counts = studentWeekCounts(studentId)
+  // Weekly-only marking can't show sessions, so every present week counts as active.
+  if (!Object.keys(counts).length) return presentCount(studentId)
+  return countActiveWeeks(counts)
+}
+const studentMark = (studentId) => attendanceMark(studentSessionsPresent(studentId))
+const studentPassed = (studentId) => attendancePassed(studentMark(studentId))
 
 async function load() {
   try {
@@ -203,10 +246,13 @@ function exportSheet() {
         'Department',
         ...SESSIONS.map((s) => `W${s.week} ${s.weekday} ${s.fullLabel} (${s.mode})`),
         'Total Present',
-        'Attendance %'
+        'Active Weeks',
+        'Mark /50',
+        'Result'
       ]
       rows = cohortStudents.value.map((s) => {
         const present = sessionPresentCount(s.id)
+        const mark = studentMark(s.id)
         return [
           s.full_name,
           s.matric_number,
@@ -215,7 +261,9 @@ function exportSheet() {
             sessionKey.value[`${s.id}:${sess.week}:${sess.no}`] ? 'Present' : 'Absent'
           ),
           present,
-          Math.round((present / SESSIONS.length) * 100)
+          studentActiveWeeks(s.id),
+          mark,
+          studentPassed(s.id) ? 'PASS' : 'FAIL'
         ]
       })
       filename = `attendance-sessions-${cohort}-${stamp}.csv`
@@ -226,17 +274,22 @@ function exportSheet() {
         'Department',
         ...WEEKS.map((w) => `Week ${w}`),
         'Total Present',
-        'Attendance %'
+        'Active Weeks',
+        'Mark /50',
+        'Result'
       ]
       rows = cohortStudents.value.map((s) => {
         const present = presentCount(s.id)
+        const mark = studentMark(s.id)
         return [
           s.full_name,
           s.matric_number,
           departmentFromMatric(s.matric_number) || '',
           ...WEEKS.map((w) => (byKey.value[`${s.id}:${w}`] ? 'Present' : 'Absent')),
           present,
-          Math.round((present / WEEKS.length) * 100)
+          studentActiveWeeks(s.id),
+          mark,
+          studentPassed(s.id) ? 'PASS' : 'FAIL'
         ]
       })
       filename = `attendance-weekly-${cohort}-${stamp}.csv`
@@ -256,6 +309,27 @@ function exportSheet() {
     toast.success('Attendance sheet downloaded.')
   } finally {
     exporting.value = false
+  }
+}
+
+/** Clears ALL weekly + per-session attendance for the currently selected year. */
+async function resetAttendance() {
+  resetting.value = true
+  try {
+    const ids = cohortStudents.value.map((s) => s.id)
+    await clearAttendance(ids)
+    try {
+      await clearSessionAttendance(ids)
+    } catch {
+      // Session table may not exist yet; the weekly reset still succeeded.
+    }
+    await load()
+    confirmReset.value = false
+    toast.info('Attendance reset for the selected year.')
+  } catch (err) {
+    toast.error(err.message || 'Could not reset attendance.')
+  } finally {
+    resetting.value = false
   }
 }
 
@@ -301,6 +375,14 @@ onMounted(load)
           {{ sessionTotalPresent }} / {{ sessionTotalPossible }} sessions
           ({{ sessionTotalPossible ? Math.round((sessionTotalPresent / sessionTotalPossible) * 100) : 0 }}%)
         </p>
+        <BaseButton
+          variant="danger"
+          size="sm"
+          :disabled="!yearFilter || !cohortStudents.length"
+          @click="confirmReset = true"
+        >
+          Reset attendance
+        </BaseButton>
         <BaseButton
           variant="secondary"
           size="sm"
@@ -368,6 +450,7 @@ onMounted(load)
               </button>
             </th>
             <th class="count">Count</th>
+            <th class="count">Mark</th>
           </tr>
         </thead>
         <tbody>
@@ -388,6 +471,10 @@ onMounted(load)
               />
             </td>
             <td class="count">{{ presentCount(student.id) }}/{{ WEEKS.length }}</td>
+            <td class="count">
+              <span class="mark" :class="studentPassed(student.id) ? 'pass' : 'fail'">{{ studentMark(student.id) }}</span>
+              <span class="faint">/{{ ATTENDANCE_MAX }}</span>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -401,6 +488,8 @@ onMounted(load)
               Week {{ week }}
             </th>
             <th class="count" rowspan="2">Count</th>
+            <th class="count" rowspan="2">Active wks</th>
+            <th class="count" rowspan="2">Mark</th>
           </tr>
           <tr>
             <template v-for="session in SESSIONS" :key="session.key">
@@ -438,10 +527,25 @@ onMounted(load)
               />
             </td>
             <td class="count">{{ sessionPresentCount(student.id) }}/{{ SESSIONS.length }}</td>
+            <td class="count">{{ studentActiveWeeks(student.id) }}/{{ WEEKS.length }}</td>
+            <td class="count">
+              <span class="mark" :class="studentPassed(student.id) ? 'pass' : 'fail'">{{ studentMark(student.id) }}</span>
+              <span class="faint">/{{ ATTENDANCE_MAX }}</span>
+            </td>
           </tr>
         </tbody>
       </table>
     </div>
+
+    <ConfirmModal
+      :open="confirmReset"
+      title="Reset attendance?"
+      :message="`This clears ALL weekly and per-session attendance for the ${cohortStudents.length} ${yearFilter === 'last' ? 'last-year' : 'this-year'} students. This can't be undone.`"
+      confirm-label="Yes, reset"
+      :loading="resetting"
+      @confirm="resetAttendance"
+      @cancel="confirmReset = false"
+    />
   </div>
 </template>
 
@@ -554,14 +658,20 @@ onMounted(load)
 }
 
 .table-wrap {
-  overflow-x: auto;
+  overflow: auto;
+  max-height: calc(100vh - 260px);
+  max-height: calc(100dvh - 260px);
+  min-height: 220px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 .table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 13px;
 }
 .table th,
@@ -571,23 +681,38 @@ onMounted(load)
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
-.table th {
+/* Header stays visible while scrolling the grid down. */
+.table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   background: var(--surface-2);
   font-weight: 600;
   font-size: 12px;
   color: var(--muted);
 }
+.table thead tr:first-child th {
+  height: 34px;
+}
+/* Second header row (session detail) parks just under the first. */
+.table thead tr:nth-child(2) th {
+  top: 34px;
+}
 .sticky {
   position: sticky;
   left: 0;
+  z-index: 1;
   background: var(--surface);
   text-align: left;
-  z-index: 1;
-  min-width: 200px;
+  min-width: 170px;
 }
-thead .sticky {
+/* Let long names wrap instead of stretching the frozen column off-screen. */
+.table .sticky {
+  white-space: normal;
+}
+.table thead .sticky {
+  z-index: 3;
   background: var(--surface-2);
-  z-index: 2;
 }
 .name {
   display: block;
@@ -629,6 +754,15 @@ thead .sticky {
 .count {
   font-weight: 600;
   color: var(--muted);
+}
+.mark {
+  font-weight: 700;
+}
+.mark.pass {
+  color: var(--success, #2e7d32);
+}
+.mark.fail {
+  color: var(--danger, #e5484d);
 }
 
 /* Session detail table */
@@ -675,5 +809,69 @@ thead .sticky {
 .mode.physical {
   background: rgba(46, 125, 50, 0.16);
   color: #2e7d32;
+}
+
+/* ---------- Mobile ---------- */
+@media (max-width: 640px) {
+  .head {
+    padding: 16px;
+    gap: 12px;
+  }
+  .head h3 {
+    font-size: 16px;
+  }
+  .head-actions {
+    width: 100%;
+    gap: 10px;
+  }
+  .view-tabs {
+    width: 100%;
+  }
+  .view-tab {
+    flex: 1;
+    padding: 8px;
+  }
+  .choose {
+    padding: 14px 16px;
+  }
+  .year-tabs {
+    width: 100%;
+  }
+  .year-tab {
+    flex: 1;
+    padding: 8px;
+    font-size: 12px;
+  }
+  .table {
+    font-size: 12px;
+  }
+  .table th,
+  .table td {
+    padding: 8px 6px;
+  }
+  .sticky {
+    min-width: 130px;
+  }
+  .name {
+    font-size: 12.5px;
+  }
+  .matric {
+    font-size: 10.5px;
+  }
+  .cell {
+    padding: 5px 4px;
+  }
+  .dot {
+    width: 30px;
+    height: 30px;
+  }
+  .mode {
+    font-size: 8.5px;
+    padding: 1px 4px;
+  }
+  .table-wrap {
+    max-height: calc(100vh - 320px);
+    max-height: calc(100dvh - 320px);
+  }
 }
 </style>
