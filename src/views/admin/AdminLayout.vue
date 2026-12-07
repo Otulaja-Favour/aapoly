@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/lib/toast'
 import Logo from '@/components/Logo.vue'
+import PoweredBy from '@/components/PoweredBy.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -99,6 +100,10 @@ async function logout() {
       <div class="content">
         <RouterView />
       </div>
+
+      <footer class="admin-footer">
+        <PoweredBy />
+      </footer>
     </div>
   </div>
 </template>
@@ -251,6 +256,11 @@ async function logout() {
   width: 100%;
 }
 
+.admin-footer {
+  padding: 16px 28px;
+  border-top: 1px solid var(--border);
+}
+
 .scrim {
   display: none;
 }
@@ -277,7 +287,8 @@ async function logout() {
     display: inline-flex;
   }
   .topbar,
-  .content {
+  .content,
+  .admin-footer {
     padding-left: 18px;
     padding-right: 18px;
   }
