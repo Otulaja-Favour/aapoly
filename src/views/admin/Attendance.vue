@@ -598,14 +598,20 @@ onMounted(load)
 }
 
 .table-wrap {
-  overflow-x: auto;
+  overflow: auto;
+  max-height: calc(100vh - 260px);
+  max-height: calc(100dvh - 260px);
+  min-height: 220px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 .table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 13px;
 }
 .table th,
@@ -615,23 +621,38 @@ onMounted(load)
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
-.table th {
+/* Header stays visible while scrolling the grid down. */
+.table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   background: var(--surface-2);
   font-weight: 600;
   font-size: 12px;
   color: var(--muted);
 }
+.table thead tr:first-child th {
+  height: 34px;
+}
+/* Second header row (session detail) parks just under the first. */
+.table thead tr:nth-child(2) th {
+  top: 34px;
+}
 .sticky {
   position: sticky;
   left: 0;
+  z-index: 1;
   background: var(--surface);
   text-align: left;
-  z-index: 1;
-  min-width: 200px;
+  min-width: 170px;
 }
-thead .sticky {
+/* Let long names wrap instead of stretching the frozen column off-screen. */
+.table .sticky {
+  white-space: normal;
+}
+.table thead .sticky {
+  z-index: 3;
   background: var(--surface-2);
-  z-index: 2;
 }
 .name {
   display: block;
@@ -719,5 +740,69 @@ thead .sticky {
 .mode.physical {
   background: rgba(46, 125, 50, 0.16);
   color: #2e7d32;
+}
+
+/* ---------- Mobile ---------- */
+@media (max-width: 640px) {
+  .head {
+    padding: 16px;
+    gap: 12px;
+  }
+  .head h3 {
+    font-size: 16px;
+  }
+  .head-actions {
+    width: 100%;
+    gap: 10px;
+  }
+  .view-tabs {
+    width: 100%;
+  }
+  .view-tab {
+    flex: 1;
+    padding: 8px;
+  }
+  .choose {
+    padding: 14px 16px;
+  }
+  .year-tabs {
+    width: 100%;
+  }
+  .year-tab {
+    flex: 1;
+    padding: 8px;
+    font-size: 12px;
+  }
+  .table {
+    font-size: 12px;
+  }
+  .table th,
+  .table td {
+    padding: 8px 6px;
+  }
+  .sticky {
+    min-width: 130px;
+  }
+  .name {
+    font-size: 12.5px;
+  }
+  .matric {
+    font-size: 10.5px;
+  }
+  .cell {
+    padding: 5px 4px;
+  }
+  .dot {
+    width: 30px;
+    height: 30px;
+  }
+  .mode {
+    font-size: 8.5px;
+    padding: 1px 4px;
+  }
+  .table-wrap {
+    max-height: calc(100vh - 320px);
+    max-height: calc(100dvh - 320px);
+  }
 }
 </style>
