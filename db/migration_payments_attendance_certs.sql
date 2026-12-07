@@ -68,3 +68,9 @@ grant select, insert, update, delete on public.class_session_attendance to anon;
 --    Final grade = project_score + the student's attendance mark (also out of 50).
 alter table public.class_groups
   add column if not exists project_score integer check (project_score between 0 and 50);
+
+-- 7) Per-student project mark (out of 50) — supersedes the group-level column above.
+--    Each member of a group is scored individually (e.g. on their own presentation),
+--    so the final grade = student project_score + that student's attendance mark.
+alter table public.class_students
+  add column if not exists project_score integer check (project_score between 0 and 50);

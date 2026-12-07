@@ -128,7 +128,7 @@ const attendanceSummary = computed(() => {
   }
 })
 
-const projectScore = computed(() => myGroup.value?.project_score ?? null)
+const projectScore = computed(() => student.value?.project_score ?? null)
 const totalScore = computed(() => attendanceSummary.value.mark + (projectScore.value ?? 0))
 const hasScoreData = computed(
   () =>

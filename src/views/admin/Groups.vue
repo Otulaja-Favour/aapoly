@@ -11,7 +11,7 @@ import {
   listStudents,
   seedProjects,
   setGroupProjectApproved,
-  setGroupProjectScore
+  updateStudent
 } from '@/lib/api'
 import { buildGroups } from '@/lib/grouping'
 import { isLastYear } from '@/lib/departments'
@@ -159,28 +159,31 @@ async function toggleProjectApproved(group) {
   }
 }
 
-// Project mark (out of 50) is entered per group; drafts hold unsaved input.
+// Project mark (out of 50) is entered per student, so each group member is scored
+// on their own (e.g. their presentation). Drafts hold unsaved input by student id.
 const scoreDrafts = ref({})
 const savingScore = ref('')
 
-const scoreValue = (group) =>
-  group.id in scoreDrafts.value ? scoreDrafts.value[group.id] : group.project_score ?? ''
+const scoreValue = (student) =>
+  student.id in scoreDrafts.value ? scoreDrafts.value[student.id] : student.project_score ?? ''
 
-async function saveProjectScore(group) {
-  const raw = scoreDrafts.value[group.id]
+async function saveStudentScore(student) {
+  const raw = scoreDrafts.value[student.id]
   const score =
     raw === '' || raw === undefined || raw === null ? null : Math.round(Number(raw))
   if (score !== null && (!Number.isFinite(score) || score < 0 || score > PROJECT_MAX)) {
     toast.error(`Enter a score between 0 and ${PROJECT_MAX}.`)
     return
   }
-  savingScore.value = group.id
+  savingScore.value = student.id
   try {
-    await setGroupProjectScore(group.id, score)
-    group.project_score = score
-    delete scoreDrafts.value[group.id]
+    await updateStudent(student.id, { project_score: score })
+    student.project_score = score
+    delete scoreDrafts.value[student.id]
     toast.success(
-      score === null ? `${group.name} score cleared.` : `${group.name} project scored ${score}/${PROJECT_MAX}.`
+      score === null
+        ? `${student.full_name}'s score cleared.`
+        : `${student.full_name} scored ${score}/${PROJECT_MAX}.`
     )
   } catch (err) {
     toast.error(err.message || 'Could not save the project score.')
@@ -284,36 +287,35 @@ onMounted(load)
                 {{ group.project_approved ? 'Project complete ✓' : 'Mark complete' }}
               </button>
             </div>
-            <div class="score-row">
-              <label class="score-label">Project score</label>
-              <div class="score-input">
+          </div>
+          <ul>
+            <li v-for="member in savedMembers(group.id)" :key="member.id" class="member-row">
+              <span class="avatar">{{ member.full_name.charAt(0).toUpperCase() }}</span>
+              <span class="who">
+                <span class="name">{{ member.full_name }}</span>
+                <span class="faint matric">{{ member.matric_number }}</span>
+              </span>
+              <span class="member-score">
                 <input
                   type="number"
                   min="0"
                   :max="PROJECT_MAX"
                   class="input score-field"
                   placeholder="—"
-                  :value="scoreValue(group)"
-                  @input="scoreDrafts[group.id] = $event.target.value"
+                  :title="`Score ${member.full_name} out of ${PROJECT_MAX}`"
+                  :value="scoreValue(member)"
+                  @input="scoreDrafts[member.id] = $event.target.value"
+                  @keydown.enter="saveStudentScore(member)"
                 />
                 <span class="faint score-max">/{{ PROJECT_MAX }}</span>
                 <BaseButton
                   size="sm"
                   variant="secondary"
-                  :loading="savingScore === group.id"
-                  @click="saveProjectScore(group)"
+                  :loading="savingScore === member.id"
+                  @click="saveStudentScore(member)"
                 >
                   Save
                 </BaseButton>
-              </div>
-            </div>
-          </div>
-          <ul>
-            <li v-for="member in savedMembers(group.id)" :key="member.id">
-              <span class="avatar">{{ member.full_name.charAt(0).toUpperCase() }}</span>
-              <span class="who">
-                <span class="name">{{ member.full_name }}</span>
-                <span class="faint matric">{{ member.matric_number }}</span>
               </span>
             </li>
           </ul>
@@ -421,23 +423,17 @@ onMounted(load)
   color: var(--success, #1a7f37);
 }
 
-.score-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.member-row {
+  flex-wrap: wrap;
 }
-.score-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-}
-.score-input {
+.member-score {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  margin-left: auto;
 }
 .score-field {
-  width: 74px;
+  width: 66px;
   padding: 7px 10px;
   font-size: 14px;
 }

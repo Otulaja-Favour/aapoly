@@ -129,13 +129,6 @@ export async function setGroupProjectApproved(groupId, approved) {
   )
 }
 
-/** Sets the group's project mark (out of 50). Pass null to clear it. */
-export async function setGroupProjectScore(groupId, score) {
-  return unwrap(
-    await afribase.from('class_groups').update({ project_score: score }).eq('id', groupId)
-  )
-}
-
 /* ----------------------------------------------------------------- attendance */
 
 export async function listAttendance() {
