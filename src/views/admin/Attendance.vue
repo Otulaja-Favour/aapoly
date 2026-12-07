@@ -13,9 +13,18 @@ import {
   setSessionAttendance
 } from '@/lib/api'
 import { compareMatricNumbers, departmentFromMatric, isLastYear } from '@/lib/departments'
+import {
+  ATTENDANCE_MAX,
+  attendanceMark,
+  attendancePassed,
+  countActiveWeeks,
+  SESSIONS_PER_WEEK,
+  TOTAL_SESSIONS,
+  WEEKS as WEEK_COUNT
+} from '@/lib/grading'
 import { toast } from '@/lib/toast'
 
-const WEEKS = Array.from({ length: 12 }, (_, i) => i + 1)
+const WEEKS = Array.from({ length: WEEK_COUNT }, (_, i) => i + 1)
 
 // Training runs 12 weeks from Monday 14 Sept 2026.
 // Each week has 3 sessions: Mon (Virtual), Tue (Virtual), Thu (Physical).
@@ -88,6 +97,35 @@ const sessionKey = computed(() => {
 
 const sessionPresentCount = (studentId) =>
   SESSIONS.filter((s) => sessionKey.value[`${studentId}:${s.week}:${s.no}`]).length
+
+/** Week → sessions attended for one student, from the loaded session map. */
+const studentWeekCounts = (studentId) => {
+  const counts = {}
+  for (const s of SESSIONS) {
+    if (sessionKey.value[`${studentId}:${s.week}:${s.no}`]) {
+      counts[s.week] = (counts[s.week] || 0) + 1
+    }
+  }
+  return counts
+}
+/**
+ * Sessions attended, preferring the per-session grid. When a cohort is marked
+ * only on the weekly grid, each present week is treated as a full 3-session week
+ * so the 50-mark score still works.
+ */
+const studentSessionsPresent = (studentId) => {
+  const fromSessions = sessionPresentCount(studentId)
+  if (fromSessions > 0) return fromSessions
+  return Math.min(presentCount(studentId) * SESSIONS_PER_WEEK, TOTAL_SESSIONS)
+}
+const studentActiveWeeks = (studentId) => {
+  const counts = studentWeekCounts(studentId)
+  // Weekly-only marking can't show sessions, so every present week counts as active.
+  if (!Object.keys(counts).length) return presentCount(studentId)
+  return countActiveWeeks(counts)
+}
+const studentMark = (studentId) => attendanceMark(studentSessionsPresent(studentId))
+const studentPassed = (studentId) => attendancePassed(studentMark(studentId))
 
 async function load() {
   try {
@@ -208,10 +246,13 @@ function exportSheet() {
         'Department',
         ...SESSIONS.map((s) => `W${s.week} ${s.weekday} ${s.fullLabel} (${s.mode})`),
         'Total Present',
-        'Attendance %'
+        'Active Weeks',
+        'Mark /50',
+        'Result'
       ]
       rows = cohortStudents.value.map((s) => {
         const present = sessionPresentCount(s.id)
+        const mark = studentMark(s.id)
         return [
           s.full_name,
           s.matric_number,
@@ -220,7 +261,9 @@ function exportSheet() {
             sessionKey.value[`${s.id}:${sess.week}:${sess.no}`] ? 'Present' : 'Absent'
           ),
           present,
-          Math.round((present / SESSIONS.length) * 100)
+          studentActiveWeeks(s.id),
+          mark,
+          studentPassed(s.id) ? 'PASS' : 'FAIL'
         ]
       })
       filename = `attendance-sessions-${cohort}-${stamp}.csv`
@@ -231,17 +274,22 @@ function exportSheet() {
         'Department',
         ...WEEKS.map((w) => `Week ${w}`),
         'Total Present',
-        'Attendance %'
+        'Active Weeks',
+        'Mark /50',
+        'Result'
       ]
       rows = cohortStudents.value.map((s) => {
         const present = presentCount(s.id)
+        const mark = studentMark(s.id)
         return [
           s.full_name,
           s.matric_number,
           departmentFromMatric(s.matric_number) || '',
           ...WEEKS.map((w) => (byKey.value[`${s.id}:${w}`] ? 'Present' : 'Absent')),
           present,
-          Math.round((present / WEEKS.length) * 100)
+          studentActiveWeeks(s.id),
+          mark,
+          studentPassed(s.id) ? 'PASS' : 'FAIL'
         ]
       })
       filename = `attendance-weekly-${cohort}-${stamp}.csv`
@@ -402,6 +450,7 @@ onMounted(load)
               </button>
             </th>
             <th class="count">Count</th>
+            <th class="count">Mark</th>
           </tr>
         </thead>
         <tbody>
@@ -422,6 +471,10 @@ onMounted(load)
               />
             </td>
             <td class="count">{{ presentCount(student.id) }}/{{ WEEKS.length }}</td>
+            <td class="count">
+              <span class="mark" :class="studentPassed(student.id) ? 'pass' : 'fail'">{{ studentMark(student.id) }}</span>
+              <span class="faint">/{{ ATTENDANCE_MAX }}</span>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -435,6 +488,8 @@ onMounted(load)
               Week {{ week }}
             </th>
             <th class="count" rowspan="2">Count</th>
+            <th class="count" rowspan="2">Active wks</th>
+            <th class="count" rowspan="2">Mark</th>
           </tr>
           <tr>
             <template v-for="session in SESSIONS" :key="session.key">
@@ -472,6 +527,11 @@ onMounted(load)
               />
             </td>
             <td class="count">{{ sessionPresentCount(student.id) }}/{{ SESSIONS.length }}</td>
+            <td class="count">{{ studentActiveWeeks(student.id) }}/{{ WEEKS.length }}</td>
+            <td class="count">
+              <span class="mark" :class="studentPassed(student.id) ? 'pass' : 'fail'">{{ studentMark(student.id) }}</span>
+              <span class="faint">/{{ ATTENDANCE_MAX }}</span>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -694,6 +754,15 @@ onMounted(load)
 .count {
   font-weight: 600;
   color: var(--muted);
+}
+.mark {
+  font-weight: 700;
+}
+.mark.pass {
+  color: var(--success, #2e7d32);
+}
+.mark.fail {
+  color: var(--danger, #e5484d);
 }
 
 /* Session detail table */

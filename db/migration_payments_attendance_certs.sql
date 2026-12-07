@@ -63,3 +63,8 @@ drop policy if exists "anon write class_session_attendance" on public.class_sess
 create policy "anon write class_session_attendance" on public.class_session_attendance for all to anon using (true) with check (true);
 
 grant select, insert, update, delete on public.class_session_attendance to anon;
+
+-- 6) Project mark (out of 50), entered by the admin per group.
+--    Final grade = project_score + the student's attendance mark (also out of 50).
+alter table public.class_groups
+  add column if not exists project_score integer check (project_score between 0 and 50);

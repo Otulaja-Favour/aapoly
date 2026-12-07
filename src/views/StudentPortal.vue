@@ -3,8 +3,29 @@ import { computed, nextTick, ref } from 'vue'
 import BaseButton from '@/components/BaseButton.vue'
 import ConfigNotice from '@/components/ConfigNotice.vue'
 import Logo from '@/components/Logo.vue'
-import { findStudentByMatric, listGroups, listProjects, listSettings, listStudents } from '@/lib/api'
+import {
+  findStudentByMatric,
+  listAttendance,
+  listGroups,
+  listProjects,
+  listSessionAttendance,
+  listSettings,
+  listStudents
+} from '@/lib/api'
 import { isLastYear } from '@/lib/departments'
+import {
+  ATTENDANCE_MAX,
+  attendanceMark,
+  attendancePassed,
+  countActiveWeeks,
+  countSessionsPresent,
+  PROJECT_MAX,
+  SESSIONS_PER_WEEK,
+  TOTAL_MAX,
+  TOTAL_SESSIONS,
+  WEEKS as WEEK_COUNT,
+  weekAttendanceCounts
+} from '@/lib/grading'
 import { isPaystackConfigured, makeReference, payWithPaystack, verifyPayment } from '@/lib/paystack'
 import { toast } from '@/lib/toast'
 
@@ -59,6 +80,8 @@ const student = ref(null)
 const allGroups = ref([])
 const allProjects = ref([])
 const settings = ref({})
+const attendance = ref([])
+const sessionAttendance = ref([])
 
 const payOpen = ref(false)
 const payEmail = ref('')
@@ -68,6 +91,50 @@ const myGroup = computed(
   () => allGroups.value.find((g) => g.id === student.value?.group_id) || null
 )
 const teammates = computed(() => myGroup.value?.members || [])
+
+// ---- Attendance / project score ----
+const myAttendanceRows = computed(() =>
+  attendance.value.filter((r) => r.student_id === student.value?.id)
+)
+const mySessionRows = computed(() =>
+  sessionAttendance.value.filter((r) => r.student_id === student.value?.id)
+)
+
+/**
+ * Attendance mark out of 50, using the same rules as the admin sheet:
+ * per-session grid when it has data, otherwise the weekly grid.
+ */
+const attendanceSummary = computed(() => {
+  if (!student.value) return null
+  const hasSessions = mySessionRows.value.length > 0
+  const sessionsPresent = hasSessions
+    ? countSessionsPresent(mySessionRows.value)
+    : Math.min(
+        myAttendanceRows.value.filter((r) => r.present).length * SESSIONS_PER_WEEK,
+        TOTAL_SESSIONS
+      )
+  const counts = hasSessions
+    ? weekAttendanceCounts(mySessionRows.value)
+    : Object.fromEntries(
+        myAttendanceRows.value.filter((r) => r.present).map((r) => [r.week, SESSIONS_PER_WEEK])
+      )
+  const mark = attendanceMark(sessionsPresent)
+  return {
+    sessionsPresent,
+    activeWeeks: countActiveWeeks(counts),
+    mark,
+    passed: attendancePassed(mark)
+  }
+})
+
+const projectScore = computed(() => myGroup.value?.project_score ?? null)
+const totalScore = computed(() => attendanceSummary.value.mark + (projectScore.value ?? 0))
+const hasScoreData = computed(
+  () =>
+    myAttendanceRows.value.length > 0 ||
+    mySessionRows.value.length > 0 ||
+    projectScore.value !== null
+)
 
 // Certificate is ready when the admin manually approved it (last-year / no-project
 // students) or when the student's group project was marked complete.
@@ -152,17 +219,25 @@ async function lookup() {
   loading.value = true
   searched.value = false
   try {
-    const [found, groups, students, projects, config] = await Promise.all([
+    const [found, groups, students, projects, config, weekly] = await Promise.all([
       findStudentByMatric(query),
       listGroups(),
       listStudents(),
       listProjects(),
-      listSettings()
+      listSettings(),
+      listAttendance()
     ])
 
     student.value = found
     settings.value = config || {}
     allProjects.value = projects || []
+    attendance.value = weekly || []
+    // Session table is added by a later migration; keep the portal usable until then.
+    try {
+      sessionAttendance.value = (await listSessionAttendance()) || []
+    } catch {
+      sessionAttendance.value = []
+    }
     allGroups.value = (groups || [])
       .map((group) => ({
         ...group,
@@ -184,6 +259,8 @@ function reset() {
   allGroups.value = []
   allProjects.value = []
   settings.value = {}
+  attendance.value = []
+  sessionAttendance.value = []
   payOpen.value = false
   searched.value = false
 }
@@ -366,6 +443,44 @@ function reset() {
             <span v-else-if="certificateReady" class="muted cert-note">
               Certificate fee not set yet — contact your lecturer.
             </span>
+          </div>
+        </section>
+
+        <section v-if="hasScoreData" class="card score-card">
+          <div class="score-head">
+            <div>
+              <span class="badge brand">Attendance &amp; score</span>
+              <h3>Your score</h3>
+            </div>
+            <span class="badge" :class="attendanceSummary.passed ? 'success' : 'danger'">
+              {{ attendanceSummary.passed ? 'Attendance passed' : 'Attendance failed' }}
+            </span>
+          </div>
+          <div class="score-grid">
+            <div class="score-cell">
+              <span class="score-label">Attendance</span>
+              <span class="score-value" :class="attendanceSummary.passed ? 'pass' : 'fail'">
+                {{ attendanceSummary.mark }}<small>/{{ ATTENDANCE_MAX }}</small>
+              </span>
+              <span class="faint score-note">
+                {{ attendanceSummary.sessionsPresent }}/{{ TOTAL_SESSIONS }} sessions ·
+                {{ attendanceSummary.activeWeeks }}/{{ WEEK_COUNT }} active weeks
+              </span>
+            </div>
+            <div class="score-cell">
+              <span class="score-label">Project</span>
+              <span class="score-value">
+                {{ projectScore === null ? '—' : projectScore }}<small>/{{ PROJECT_MAX }}</small>
+              </span>
+              <span class="faint score-note">
+                {{ projectScore === null ? 'Not graded yet' : 'Graded by your lecturer' }}
+              </span>
+            </div>
+            <div class="score-cell">
+              <span class="score-label">Total</span>
+              <span class="score-value">{{ totalScore }}<small>/{{ TOTAL_MAX }}</small></span>
+              <span class="faint score-note">Attendance + project</span>
+            </div>
           </div>
         </section>
 
@@ -574,6 +689,69 @@ function reset() {
 .badge.success {
   background: var(--success-soft, #e3f7e8);
   color: var(--success, #1a7f37);
+}
+.badge.danger {
+  background: var(--danger-soft, #fdecec);
+  color: var(--danger, #e5484d);
+}
+
+.score-card {
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.score-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.score-head h3 {
+  font-size: 20px;
+  margin-top: 8px;
+}
+.score-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+.score-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.score-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.score-value {
+  font-family: var(--font-heading);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.score-value small {
+  font-size: 14px;
+  color: var(--faint);
+  font-weight: 600;
+}
+.score-value.pass {
+  color: var(--success, #1a7f37);
+}
+.score-value.fail {
+  color: var(--danger, #e5484d);
+}
+.score-note {
+  font-size: 12px;
 }
 .cert-btn {
   display: inline-flex;
@@ -828,6 +1006,9 @@ function reset() {
   .search {
     flex-direction: column;
     align-items: stretch;
+  }
+  .score-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

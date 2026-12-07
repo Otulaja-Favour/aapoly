@@ -10,10 +10,12 @@ import {
   listProjects,
   listStudents,
   seedProjects,
-  setGroupProjectApproved
+  setGroupProjectApproved,
+  setGroupProjectScore
 } from '@/lib/api'
 import { buildGroups } from '@/lib/grouping'
 import { isLastYear } from '@/lib/departments'
+import { PROJECT_MAX } from '@/lib/grading'
 import { PROJECTS } from '@/data/projects'
 import { toast } from '@/lib/toast'
 
@@ -157,6 +159,36 @@ async function toggleProjectApproved(group) {
   }
 }
 
+// Project mark (out of 50) is entered per group; drafts hold unsaved input.
+const scoreDrafts = ref({})
+const savingScore = ref('')
+
+const scoreValue = (group) =>
+  group.id in scoreDrafts.value ? scoreDrafts.value[group.id] : group.project_score ?? ''
+
+async function saveProjectScore(group) {
+  const raw = scoreDrafts.value[group.id]
+  const score =
+    raw === '' || raw === undefined || raw === null ? null : Math.round(Number(raw))
+  if (score !== null && (!Number.isFinite(score) || score < 0 || score > PROJECT_MAX)) {
+    toast.error(`Enter a score between 0 and ${PROJECT_MAX}.`)
+    return
+  }
+  savingScore.value = group.id
+  try {
+    await setGroupProjectScore(group.id, score)
+    group.project_score = score
+    delete scoreDrafts.value[group.id]
+    toast.success(
+      score === null ? `${group.name} score cleared.` : `${group.name} project scored ${score}/${PROJECT_MAX}.`
+    )
+  } catch (err) {
+    toast.error(err.message || 'Could not save the project score.')
+  } finally {
+    savingScore.value = ''
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -251,6 +283,29 @@ onMounted(load)
               >
                 {{ group.project_approved ? 'Project complete ✓' : 'Mark complete' }}
               </button>
+            </div>
+            <div class="score-row">
+              <label class="score-label">Project score</label>
+              <div class="score-input">
+                <input
+                  type="number"
+                  min="0"
+                  :max="PROJECT_MAX"
+                  class="input score-field"
+                  placeholder="—"
+                  :value="scoreValue(group)"
+                  @input="scoreDrafts[group.id] = $event.target.value"
+                />
+                <span class="faint score-max">/{{ PROJECT_MAX }}</span>
+                <BaseButton
+                  size="sm"
+                  variant="secondary"
+                  :loading="savingScore === group.id"
+                  @click="saveProjectScore(group)"
+                >
+                  Save
+                </BaseButton>
+              </div>
             </div>
           </div>
           <ul>
@@ -364,6 +419,30 @@ onMounted(load)
 .badge.success {
   background: var(--success-soft, #e3f7e8);
   color: var(--success, #1a7f37);
+}
+
+.score-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.score-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.score-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.score-field {
+  width: 74px;
+  padding: 7px 10px;
+  font-size: 14px;
+}
+.score-max {
+  font-size: 13px;
 }
 
 .group ul {
