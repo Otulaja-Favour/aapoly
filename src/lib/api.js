@@ -159,6 +159,18 @@ export async function setSessionAttendance(studentId, week, sessionNo, present) 
   )
 }
 
+/** Removes all weekly attendance rows for the given students (used by Reset). */
+export async function clearAttendance(studentIds) {
+  if (!studentIds.length) return []
+  return unwrap(await afribase.from('class_attendance').delete().in('student_id', studentIds))
+}
+
+/** Removes all per-session attendance rows for the given students (used by Reset). */
+export async function clearSessionAttendance(studentIds) {
+  if (!studentIds.length) return []
+  return unwrap(await afribase.from('class_session_attendance').delete().in('student_id', studentIds))
+}
+
 /* ------------------------------------------------------------------- settings */
 
 export async function listSettings() {

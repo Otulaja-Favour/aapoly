@@ -2,7 +2,10 @@
 import { computed, onMounted, ref } from 'vue'
 import BaseButton from '@/components/BaseButton.vue'
 import ConfigNotice from '@/components/ConfigNotice.vue'
+import ConfirmModal from '@/components/ConfirmModal.vue'
 import {
+  clearAttendance,
+  clearSessionAttendance,
   listAttendance,
   listSessionAttendance,
   listStudents,
@@ -53,6 +56,8 @@ const view = ref('weekly')
 const yearFilter = ref('')
 
 const exporting = ref(false)
+const confirmReset = ref(false)
+const resetting = ref(false)
 
 const cohortStudents = computed(() =>
   students.value.filter((s) =>
@@ -259,6 +264,27 @@ function exportSheet() {
   }
 }
 
+/** Clears ALL weekly + per-session attendance for the currently selected year. */
+async function resetAttendance() {
+  resetting.value = true
+  try {
+    const ids = cohortStudents.value.map((s) => s.id)
+    await clearAttendance(ids)
+    try {
+      await clearSessionAttendance(ids)
+    } catch {
+      // Session table may not exist yet; the weekly reset still succeeded.
+    }
+    await load()
+    confirmReset.value = false
+    toast.info('Attendance reset for the selected year.')
+  } catch (err) {
+    toast.error(err.message || 'Could not reset attendance.')
+  } finally {
+    resetting.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -301,6 +327,14 @@ onMounted(load)
           {{ sessionTotalPresent }} / {{ sessionTotalPossible }} sessions
           ({{ sessionTotalPossible ? Math.round((sessionTotalPresent / sessionTotalPossible) * 100) : 0 }}%)
         </p>
+        <BaseButton
+          variant="danger"
+          size="sm"
+          :disabled="!yearFilter || !cohortStudents.length"
+          @click="confirmReset = true"
+        >
+          Reset
+        </BaseButton>
         <BaseButton
           variant="secondary"
           size="sm"
@@ -442,6 +476,16 @@ onMounted(load)
         </tbody>
       </table>
     </div>
+
+    <ConfirmModal
+      :open="confirmReset"
+      title="Reset attendance?"
+      :message="`This clears ALL weekly and per-session attendance for the ${cohortStudents.length} ${yearFilter === 'last' ? 'last-year' : 'this-year'} students. This can't be undone.`"
+      confirm-label="Yes, reset"
+      :loading="resetting"
+      @confirm="resetAttendance"
+      @cancel="confirmReset = false"
+    />
   </div>
 </template>
 
