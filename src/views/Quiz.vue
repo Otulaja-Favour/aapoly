@@ -5,13 +5,16 @@ import BaseButton from '@/components/BaseButton.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import Logo from '@/components/Logo.vue'
 import { QUIZ_MAX } from '@/lib/grading'
-import { reportLeftQuiz, saveQuizAnswers, startQuiz, submitQuiz } from '@/lib/quiz'
+import { quizStatus, reportLeftQuiz, saveQuizAnswers, startQuiz, submitQuiz } from '@/lib/quiz'
 import { toast } from '@/lib/toast'
 
 const route = useRoute()
 const matric = String(route.params.matric || '').toUpperCase()
 
-const state = ref('loading') // loading | error | closed | in_progress | done
+const state = ref('loading') // loading | error | closed | ready | in_progress | done
+// Opened from a direct link (not the portal's Start button): ask before starting.
+const confirmStartOpen = ref(false)
+const quizInfo = ref(null)
 const error = ref('')
 const studentName = ref('')
 const questions = ref([])
@@ -126,9 +129,19 @@ async function onVisibilityChange() {
   }
 }
 
-async function load() {
+async function load(confirmed = false) {
   state.value = 'loading'
+  confirmStartOpen.value = false
   try {
+    if (!confirmed && route.query.start !== '1') {
+      const info = await quizStatus(matric)
+      quizInfo.value = info
+      if (!info.attempt && info.open) {
+        state.value = 'ready'
+        confirmStartOpen.value = true
+        return
+      }
+    }
     const data = await startQuiz(matric)
     if (data.status === 'done') return showResult(data)
     if (data.status === 'closed') {
@@ -222,6 +235,12 @@ onBeforeUnmount(stopTimers)
         <BaseButton variant="secondary" size="sm" @click="load">Try again</BaseButton>
       </div>
 
+      <div v-else-if="state === 'ready'" class="card state">
+        <h3>Ready when you are</h3>
+        <p class="muted">The timer starts as soon as you press Start quiz.</p>
+        <BaseButton @click="confirmStartOpen = true">Start quiz</BaseButton>
+      </div>
+
       <div v-else-if="state === 'closed'" class="card state">
         <h3>The quiz hasn't started yet</h3>
         <p class="muted">Wait for your lecturer to start the quiz, then try again.</p>
@@ -293,6 +312,16 @@ onBeforeUnmount(stopTimers)
       variant="primary"
       @confirm="warningOpen = false"
       @cancel="warningOpen = false"
+    />
+    <ConfirmModal
+      :open="confirmStartOpen"
+      title="Do you want to start the quiz?"
+      :message="quizInfo ? `You'll get ${quizInfo.questionCount} questions and ${quizInfo.minutes} minutes, starting as soon as you press Start. Answer one question at a time — you can't go back. Copy and paste are off, and leaving the quiz page once costs 2 minutes; leaving twice ends your quiz. You can only take it once.` : ''"
+      confirm-label="Start quiz"
+      cancel-label="Not yet"
+      variant="primary"
+      @confirm="load(true)"
+      @cancel="confirmStartOpen = false"
     />
   </div>
 </template>

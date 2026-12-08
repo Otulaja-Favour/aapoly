@@ -1,7 +1,9 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import BaseButton from '@/components/BaseButton.vue'
 import ConfigNotice from '@/components/ConfigNotice.vue'
+import ConfirmModal from '@/components/ConfirmModal.vue'
 import Logo from '@/components/Logo.vue'
 import PoweredBy from '@/components/PoweredBy.vue'
 import {
@@ -120,6 +122,22 @@ async function loadQuizStatus(matricNumber) {
     quizError.value = err.message
   }
 }
+// Starting the quiz starts the clock, so ask first. "Continue" skips the question.
+const router = useRouter()
+const confirmQuizOpen = ref(false)
+function openQuiz(confirmed = false) {
+  if (!quiz.value?.attempt && !confirmed) {
+    confirmQuizOpen.value = true
+    return
+  }
+  confirmQuizOpen.value = false
+  router.push({
+    name: 'quiz',
+    params: { matric: student.value.matric_number },
+    query: quiz.value?.attempt ? {} : { start: '1' }
+  })
+}
+
 const quizScore = computed(() =>
   quiz.value?.attempt?.status === 'done' ? quiz.value.attempt.score : null
 )
@@ -465,13 +483,14 @@ function reset() {
             </p>
             <p v-else class="muted">The quiz hasn't been opened yet. Your lecturer will start it.</p>
           </div>
-          <RouterLink
+          <button
             v-if="!quizError && (quiz.attempt?.status === 'in_progress' || (quiz.open && !quiz.attempt))"
+            type="button"
             class="quiz-start"
-            :to="{ name: 'quiz', params: { matric: student.matric_number } }"
+            @click="openQuiz()"
           >
             {{ quiz.attempt ? 'Continue quiz' : 'Start quiz' }}
-          </RouterLink>
+          </button>
           <span v-else-if="quiz?.attempt?.status === 'done'" class="quiz-done">{{ quiz.attempt.score }}<small>/{{ QUIZ_MAX }}</small></span>
         </section>
 
@@ -626,6 +645,16 @@ function reset() {
         </div>
       </Transition>
     </Teleport>
+    <ConfirmModal
+      :open="confirmQuizOpen"
+      title="Do you want to start the quiz?"
+      :message="quiz ? `You'll get ${quiz.questionCount} questions and ${quiz.minutes} minutes, starting as soon as you press Start. Answer one question at a time — you can't go back. Copy and paste are off, and leaving the quiz page once costs 2 minutes; leaving twice ends your quiz. You can only take it once.` : ''"
+      confirm-label="Start quiz"
+      cancel-label="Not yet"
+      variant="primary"
+      @confirm="openQuiz(true)"
+      @cancel="confirmQuizOpen = false"
+    />
   </div>
 </template>
 
@@ -782,6 +811,9 @@ function reset() {
   font-size: 14px;
 }
 .quiz-start {
+  border: 0;
+  font: inherit;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   padding: 11px 22px;
