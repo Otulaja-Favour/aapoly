@@ -187,7 +187,8 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
         <p class="muted">
           Each student gets {{ QUIZ_QUESTIONS }} random questions from the 300-question bank, with the
           options shuffled. They enter their matric number on the student portal, press
-          <strong>Start quiz</strong>, and it's marked automatically when they submit or the time runs out.
+          <strong>Start quiz</strong>, and answer one question at a time. It's marked automatically when
+          they submit or the time runs out. Leaving the quiz page once costs 2 minutes; leaving twice ends it.
           The quiz is worth {{ QUIZ_MAX }} marks (1 per question).
         </p>
       </div>
@@ -255,6 +256,9 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
                   warn: row.status === 'expired',
                   'faint-badge': row.status === 'not_started'
                 }">{{ STATUS_LABEL[row.status] }}</span>
+                <span v-if="row.attempt?.leave_count" class="left-note">
+                  {{ row.attempt.leave_count >= 2 ? 'Ended: left the page twice' : 'Left the page once (−2 min)' }}
+                </span>
               </td>
               <td class="num">
                 <strong v-if="row.status === 'done'">{{ row.attempt.score }}</strong>
@@ -416,6 +420,12 @@ td {
 .badge.success {
   background: var(--success-soft);
   color: var(--success);
+}
+.left-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--warning);
 }
 .badge.warn {
   background: var(--warning-soft);

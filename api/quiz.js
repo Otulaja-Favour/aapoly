@@ -24,6 +24,9 @@ const QUESTION_COUNT = 30
 const DEFAULT_MINUTES = 10
 /** Extra seconds accepted after the deadline, to cover network delay on auto-submit. */
 const GRACE_SECONDS = 30
+/** Leaving the quiz page: the first time costs this many seconds, the second ends the quiz. */
+const LEAVE_PENALTY_SECONDS = 120
+const MAX_LEAVES = 2
 
 const BY_ID = new Map(QUESTIONS.map((q) => [q.id, q]))
 
@@ -133,7 +136,8 @@ const doneReply = (attempt) => ({
   status: 'done',
   score: attempt.score,
   total: attempt.total || QUESTION_COUNT,
-  submittedAt: attempt.submitted_at
+  submittedAt: attempt.submitted_at,
+  endedForLeaving: (attempt.leave_count || 0) >= MAX_LEAVES
 })
 
 export default async function handler(req, res) {
@@ -214,7 +218,39 @@ export default async function handler(req, res) {
         deadline: attempt.deadline,
         serverNow: new Date().toISOString(),
         questions: publicQuestions(attempt),
-        answers: attempt.answers || {}
+        answers: attempt.answers || {},
+        leaveCount: attempt.leave_count || 0
+      })
+    }
+
+    // The student left the quiz page (switched tab/app, minimised, refreshed).
+    // First time: 2 minutes off their deadline. Second time: the quiz ends.
+    if (action === 'leave') {
+      if (!attempt) return json(res, 400, { error: 'You have not started the quiz.' })
+      if (attempt.submitted_at) return json(res, 200, doneReply(attempt))
+
+      const answers = { ...(attempt.answers || {}), ...cleanAnswers(attempt, body.answers) }
+      const leaveCount = (attempt.leave_count || 0) + 1
+      const deadline = new Date(new Date(attempt.deadline).getTime() - LEAVE_PENALTY_SECONDS * 1000)
+
+      if (leaveCount >= MAX_LEAVES || deadline.getTime() <= Date.now()) {
+        await afribase(`class_quiz_attempts?id=eq.${attempt.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ leave_count: leaveCount })
+        })
+        return json(res, 200, doneReply(await finish({ ...attempt, leave_count: leaveCount }, answers)))
+      }
+
+      await afribase(`class_quiz_attempts?id=eq.${attempt.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ answers, leave_count: leaveCount, deadline: deadline.toISOString() })
+      })
+      return json(res, 200, {
+        status: 'in_progress',
+        leaveCount,
+        penaltySeconds: LEAVE_PENALTY_SECONDS,
+        deadline: deadline.toISOString(),
+        serverNow: new Date().toISOString()
       })
     }
 

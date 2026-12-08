@@ -178,7 +178,7 @@ export async function listQuizAttempts() {
   return unwrap(
     await afribase
       .from('class_quiz_attempts')
-      .select('id,student_id,score,total,started_at,deadline,submitted_at')
+      .select('id,student_id,score,total,started_at,deadline,submitted_at,leave_count')
   )
 }
 

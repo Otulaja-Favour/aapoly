@@ -21,8 +21,11 @@ create table if not exists public.class_quiz_attempts (
   started_at    timestamptz not null default now(),
   deadline      timestamptz not null,
   submitted_at  timestamptz,
+  leave_count   integer not null default 0,  -- times the student left the quiz page
   created_at    timestamptz not null default now()
 );
+alter table public.class_quiz_attempts
+  add column if not exists leave_count integer not null default 0;
 
 alter table public.class_quiz_attempts enable row level security;
 drop policy if exists "anon write class_quiz_attempts" on public.class_quiz_attempts;

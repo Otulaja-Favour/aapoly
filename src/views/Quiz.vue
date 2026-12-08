@@ -5,7 +5,7 @@ import BaseButton from '@/components/BaseButton.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import Logo from '@/components/Logo.vue'
 import { QUIZ_MAX } from '@/lib/grading'
-import { saveQuizAnswers, startQuiz, submitQuiz } from '@/lib/quiz'
+import { reportLeftQuiz, saveQuizAnswers, startQuiz, submitQuiz } from '@/lib/quiz'
 import { toast } from '@/lib/toast'
 
 const route = useRoute()
@@ -18,7 +18,14 @@ const questions = ref([])
 const answers = ref({})
 const result = ref(null)
 const submitting = ref(false)
-const confirmOpen = ref(false)
+// One question at a time: the student must answer before moving on, and
+// can't go back once they press Next.
+const current = ref(0)
+// Leaving the page: first time a warning + 2 minutes off, second time it ends.
+const leaveCount = ref(0)
+const warningOpen = ref(false)
+const penaltyMinutes = ref(2)
+let reportingLeave = false
 
 // Timer: the server owns the deadline; we only correct for clock differences.
 const deadline = ref(0)
@@ -38,8 +45,12 @@ const timeLabel = computed(() => {
   const s = secondsLeft.value
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
 })
-const answeredCount = computed(() => Object.keys(answers.value).length)
-const unanswered = computed(() => questions.value.length - answeredCount.value)
+const question = computed(() => questions.value[current.value] || null)
+const isLast = computed(() => current.value === questions.value.length - 1)
+const currentAnswered = computed(() => question.value && answers.value[question.value.id] !== undefined)
+const progress = computed(() =>
+  questions.value.length ? ((current.value + (currentAnswered.value ? 1 : 0)) / questions.value.length) * 100 : 0
+)
 
 function readDraft() {
   try {
@@ -73,6 +84,33 @@ function showResult(data) {
 function stopTimers() {
   clearInterval(ticker)
   clearTimeout(saveTimer)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+}
+
+function applyDeadline(data) {
+  deadline.value = new Date(data.deadline).getTime()
+  clockOffset.value = new Date(data.serverNow).getTime() - Date.now()
+}
+
+/** Hiding the page (other tab/app, minimise, refresh) counts as leaving. */
+async function onVisibilityChange() {
+  if (!document.hidden || state.value !== 'in_progress' || submitting.value || reportingLeave) return
+  reportingLeave = true
+  try {
+    const data = await reportLeftQuiz(matric, answers.value)
+    if (data.status === 'done') {
+      showResult(data)
+      return
+    }
+    leaveCount.value = data.leaveCount
+    penaltyMinutes.value = Math.round((data.penaltySeconds || 120) / 60)
+    applyDeadline(data)
+    warningOpen.value = true
+  } catch {
+    /* offline: the server still enforces the deadline */
+  } finally {
+    reportingLeave = false
+  }
 }
 
 async function load() {
@@ -87,9 +125,13 @@ async function load() {
     studentName.value = data.studentName
     questions.value = data.questions
     answers.value = { ...data.answers, ...readDraft() }
-    deadline.value = new Date(data.deadline).getTime()
-    clockOffset.value = new Date(data.serverNow).getTime() - Date.now()
+    leaveCount.value = data.leaveCount || 0
+    applyDeadline(data)
+    // Resume on the first question not answered yet.
+    const firstOpen = questions.value.findIndex((q) => answers.value[q.id] === undefined)
+    current.value = firstOpen === -1 ? questions.value.length - 1 : firstOpen
     state.value = 'in_progress'
+    document.addEventListener('visibilitychange', onVisibilityChange)
     ticker = setInterval(() => {
       now.value = Date.now()
       if (secondsLeft.value === 0 && !autoSubmitted) {
@@ -106,6 +148,7 @@ async function load() {
 
 function choose(questionId, position) {
   if (state.value !== 'in_progress' || submitting.value) return
+  if (questionId !== question.value?.id) return // only the current question can be answered
   answers.value = { ...answers.value, [questionId]: position }
   writeDraft()
   // Save to the server shortly after the student stops clicking.
@@ -117,13 +160,19 @@ function choose(questionId, position) {
   }, 1200)
 }
 
-function askSubmit() {
-  if (unanswered.value > 0) confirmOpen.value = true
-  else submit()
+function next() {
+  if (!currentAnswered.value) return
+  if (isLast.value) {
+    submit()
+    return
+  }
+  clearTimeout(saveTimer)
+  saveQuizAnswers(matric, answers.value).catch(() => {})
+  current.value += 1
+  window.scrollTo({ top: 0 })
 }
 
 async function submit() {
-  confirmOpen.value = false
   if (submitting.value) return
   submitting.value = true
   clearTimeout(saveTimer)
@@ -171,6 +220,9 @@ onBeforeUnmount(stopTimers)
         <p class="big-score">
           {{ result.score }}<small>/{{ result.total || QUIZ_MAX }}</small>
         </p>
+        <p v-if="result.endedForLeaving" class="muted ended">
+          Your quiz was ended because you left the quiz page twice.
+        </p>
         <p class="muted">This counts towards your final grade. You can only take the quiz once.</p>
         <RouterLink class="back-link" to="/student">← Back to student portal</RouterLink>
       </div>
@@ -181,48 +233,52 @@ onBeforeUnmount(stopTimers)
             <strong>{{ studentName }}</strong>
             <span class="faint">{{ matric }}</span>
           </div>
-          <div class="progress faint">{{ answeredCount }}/{{ questions.length }} answered</div>
+          <div class="progress faint">Question {{ current + 1 }} of {{ questions.length }}</div>
           <div class="timer" :class="{ low: secondsLeft <= 60 }" aria-live="polite">{{ timeLabel }}</div>
-          <BaseButton size="sm" :loading="submitting" @click="askSubmit">Submit</BaseButton>
+          <div class="bar" aria-hidden="true"><span :style="{ width: `${progress}%` }" /></div>
         </div>
 
-        <ol class="questions">
-          <li v-for="q in questions" :key="q.id" class="card question">
-            <p class="q-text"><span class="q-num">{{ q.number }}.</span> {{ q.question }}</p>
-            <div class="options" role="radiogroup" :aria-label="`Question ${q.number}`">
-              <button
-                v-for="(option, i) in q.options"
-                :key="i"
-                type="button"
-                role="radio"
-                class="option"
-                :class="{ picked: answers[q.id] === i }"
-                :aria-checked="answers[q.id] === i"
-                @click="choose(q.id, i)"
-              >
-                <span class="letter">{{ LETTERS[i] }}</span>
-                <span class="option-text">{{ option }}</span>
-              </button>
-            </div>
-          </li>
-        </ol>
+        <p class="rule faint">
+          Answer each question to move on — you can't go back. Stay on this page: leaving it once
+          takes {{ penaltyMinutes }} minutes off your time, leaving twice ends your quiz.
+        </p>
 
-        <div class="end">
-          <BaseButton :loading="submitting" @click="askSubmit">Submit quiz</BaseButton>
-        </div>
+        <article v-if="question" :key="question.id" class="card question">
+          <p class="q-text"><span class="q-num">{{ current + 1 }}.</span> {{ question.question }}</p>
+          <div class="options" role="radiogroup" :aria-label="`Question ${current + 1}`">
+            <button
+              v-for="(option, i) in question.options"
+              :key="i"
+              type="button"
+              role="radio"
+              class="option"
+              :class="{ picked: answers[question.id] === i }"
+              :aria-checked="answers[question.id] === i"
+              @click="choose(question.id, i)"
+            >
+              <span class="letter">{{ LETTERS[i] }}</span>
+              <span class="option-text">{{ option }}</span>
+            </button>
+          </div>
+          <div class="end">
+            <span v-if="!currentAnswered" class="faint hint">Pick an answer to continue</span>
+            <BaseButton :disabled="!currentAnswered" :loading="submitting" @click="next">
+              {{ isLast ? 'Submit quiz' : 'Next question →' }}
+            </BaseButton>
+          </div>
+        </article>
       </template>
     </main>
 
     <ConfirmModal
-      :open="confirmOpen"
-      title="Submit with unanswered questions?"
-      :message="`You have ${unanswered} unanswered question${unanswered === 1 ? '' : 's'}. You can't change your answers after submitting.`"
-      confirm-label="Submit anyway"
-      cancel-label="Keep answering"
+      :open="warningOpen"
+      title="You left the quiz page"
+      :message="`${penaltyMinutes} minutes have been taken off your time. If you leave this page again, your quiz will end and be marked with the answers you've given so far.`"
+      confirm-label="I understand"
+      cancel-label="Back to quiz"
       variant="primary"
-      :loading="submitting"
-      @confirm="submit"
-      @cancel="confirmOpen = false"
+      @confirm="warningOpen = false"
+      @cancel="warningOpen = false"
     />
   </div>
 </template>
@@ -332,16 +388,35 @@ onBeforeUnmount(stopTimers)
   color: var(--danger);
 }
 
-.questions {
-  list-style: none;
-  padding: 0;
-  margin: 16px 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.quiz-bar {
+  flex-wrap: wrap;
+}
+.bar {
+  flex-basis: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.bar span {
+  display: block;
+  height: 100%;
+  background: var(--brand);
+  transition: width 0.25s ease;
+}
+.rule {
+  font-size: 13px;
+  margin: 12px 2px;
+  line-height: 1.5;
+}
+.ended {
+  color: var(--danger);
 }
 .question {
-  padding: 18px;
+  padding: 22px;
+}
+.q-text {
+  font-size: 17px;
 }
 .q-text {
   margin: 0 0 12px;
@@ -398,8 +473,13 @@ onBeforeUnmount(stopTimers)
 }
 .end {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  margin-top: 16px;
+  gap: 12px;
+  margin-top: 18px;
+}
+.hint {
+  font-size: 13px;
 }
 
 @media (max-width: 640px) {
@@ -412,6 +492,9 @@ onBeforeUnmount(stopTimers)
   }
   .who {
     flex-basis: 100%;
+  }
+  .options {
+    grid-template-columns: 1fr;
   }
   .progress {
     flex: 1;
