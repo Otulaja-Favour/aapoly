@@ -85,6 +85,19 @@ function stopTimers() {
   clearInterval(ticker)
   clearTimeout(saveTimer)
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  for (const type of BLOCKED_EVENTS) document.removeEventListener(type, blockCopying, true)
+}
+
+// No copying questions out or pasting answers in while the quiz is running.
+const BLOCKED_EVENTS = ['copy', 'cut', 'paste', 'contextmenu', 'selectstart', 'dragstart']
+let lastCopyToast = 0
+function blockCopying(event) {
+  if (state.value !== 'in_progress') return
+  event.preventDefault()
+  if (['copy', 'cut', 'paste'].includes(event.type) && Date.now() - lastCopyToast > 3000) {
+    lastCopyToast = Date.now()
+    toast.info('Copy and paste are turned off during the quiz.')
+  }
 }
 
 function applyDeadline(data) {
@@ -132,6 +145,7 @@ async function load() {
     current.value = firstOpen === -1 ? questions.value.length - 1 : firstOpen
     state.value = 'in_progress'
     document.addEventListener('visibilitychange', onVisibilityChange)
+    for (const type of BLOCKED_EVENTS) document.addEventListener(type, blockCopying, true)
     ticker = setInterval(() => {
       now.value = Date.now()
       if (secondsLeft.value === 0 && !autoSubmitted) {
@@ -414,6 +428,13 @@ onBeforeUnmount(stopTimers)
 }
 .question {
   padding: 22px;
+}
+/* Questions and options can't be highlighted for copying. */
+.question,
+.quiz-bar {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .q-text {
   font-size: 17px;
