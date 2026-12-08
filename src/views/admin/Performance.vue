@@ -25,6 +25,7 @@ import {
   TOTAL_SESSIONS
 } from '@/lib/grading'
 import { toast } from '@/lib/toast'
+import { downloadXlsx } from '@/lib/xlsx'
 
 const loading = ref(true)
 const students = ref([])
@@ -259,30 +260,106 @@ const missing = computed(() => ({
 
 const pct = (value, max) => (value === null ? 0 : Math.round((value / max) * 100))
 
-function exportCsv() {
+const FILTER_LABELS = {
+  cohort: { all: 'All years', current: 'This year (ND)', last: 'Last year (HND)' },
+  outcome: { all: 'All results', passed: 'Passed', failed: 'Failed', incomplete: 'Marks missing' }
+}
+
+/** Downloads the current view as an Excel workbook: a student sheet and a summary sheet. */
+function exportSpreadsheet() {
+  const today = new Date()
+  const stamp = today.toISOString().slice(0, 10)
+  const filters = [
+    FILTER_LABELS.cohort[cohort.value],
+    department.value === 'all' ? 'All departments' : department.value,
+    FILTER_LABELS.outcome[outcome.value],
+    search.value.trim() ? `search "${search.value.trim()}"` : ''
+  ].filter(Boolean).join(' · ')
+
   const header = [
-    'Matric', 'Name', 'Department', 'Sessions attended',
-    `Attendance /${ATTENDANCE_MAX}`, `Quiz /${QUIZ_MAX}`,
-    ...PROJECT_PARTS.map((p) => `${p.label} /${p.max}`),
-    `Project /${PROJECT_MAX}`, `Total /${TOTAL_MAX}`, 'Result'
-  ]
-  const cell = (v) => {
-    const s = v === null || v === undefined ? '' : String(v)
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+    'S/N', 'Matric number', 'Full name', 'Department', 'Sessions attended',
+    `Attendance (/${ATTENDANCE_MAX})`, `Quiz (/${QUIZ_MAX})`,
+    ...PROJECT_PARTS.map((p) => `${p.label} (/${p.max})`),
+    `Project (/${PROJECT_MAX})`, `Total (/${TOTAL_MAX})`, 'Result', 'Notes'
+  ].map((v) => ({ v, s: 'header' }))
+  header.height = 32
+
+  const mark = (value, edited = false) => ({ v: value ?? '', s: edited ? 'edited' : undefined })
+  const rows = sorted.value.map((r, i) => {
+    const notes = []
+    if (r.attendanceEdited) notes.push(`Attendance set by admin (calculated ${r.calcAttendance ?? 'none'})`)
+    if (r.quizEdited) notes.push(`Quiz set by admin (quiz gave ${r.calcQuiz ?? 'none'})`)
+    if (r.complete && !r.passed) notes.push(`Needs ${PASS_MARK - r.total} more to pass`)
+    return [
+      i + 1,
+      r.student.matric_number,
+      r.student.full_name,
+      r.dept,
+      `${r.sessionsPresent}/${TOTAL_SESSIONS}`,
+      mark(r.attendance, r.attendanceEdited),
+      mark(r.quiz, r.quizEdited),
+      ...PROJECT_PARTS.map((p) => mark(r.student[p.key])),
+      mark(r.project),
+      { v: r.total, s: 'bold' },
+      r.complete ? { v: r.passed ? 'Pass' : 'Fail', s: r.passed ? 'pass' : 'fail' } : { v: 'Incomplete', s: 'muted' },
+      notes.join('; ')
+    ]
+  })
+
+  const studentSheet = {
+    name: 'Students',
+    rows: [
+      [{ v: 'AAPOLY MSQ — Student performance', s: 'title' }],
+      [{ v: `Exported ${today.toLocaleString()} · ${filters} · Attendance ${ATTENDANCE_MAX} + Quiz ${QUIZ_MAX} + Project ${PROJECT_MAX} = ${TOTAL_MAX}, pass mark ${PASS_MARK}. Shaded marks were set by an admin.`, s: 'subtitle' }],
+      [],
+      header,
+      ...rows
+    ],
+    columns: [
+      { width: 6 }, { width: 20 }, { width: 34 }, { width: 12 }, { width: 11 },
+      { width: 13 }, { width: 11 },
+      ...PROJECT_PARTS.map(() => ({ width: 13 })),
+      { width: 12 }, { width: 11 }, { width: 12 }, { width: 46 }
+    ],
+    freezeRow: 4,
+    headerRow: 4,
+    autoFilter: true
   }
-  const lines = sorted.value.map((r) =>
-    [
-      r.student.matric_number, r.student.full_name, r.dept, `${r.sessionsPresent}/${TOTAL_SESSIONS}`,
-      r.attendance, r.quiz, ...PROJECT_PARTS.map((p) => r.student[p.key]), r.project, r.total,
-      r.complete ? (r.passed ? 'Pass' : 'Fail') : 'Incomplete'
-    ].map(cell).join(',')
-  )
-  const blob = new Blob([[header.map(cell).join(','), ...lines].join('\n')], { type: 'text/csv' })
-  const link = document.createElement('a')
-  link.href = URL.createObjectURL(blob)
-  link.download = `aapoly-performance-${new Date().toISOString().slice(0, 10)}.csv`
-  link.click()
-  URL.revokeObjectURL(link.href)
+
+  const label = (v) => ({ v, s: 'bold' })
+  const round = (n) => (n === null ? '' : Math.round(n * 10) / 10)
+  const summarySheet = {
+    name: 'Summary',
+    rows: [
+      [{ v: 'Summary', s: 'title' }],
+      [{ v: filters, s: 'subtitle' }],
+      [],
+      [{ v: 'Overview', s: 'header' }, { v: '', s: 'header' }],
+      [label('Students'), filtered.value.length],
+      [label('Fully graded'), complete.value.length],
+      [label('Passed'), passed.value.length],
+      [label('Failed'), complete.value.length - passed.value.length],
+      [label('Pass rate (%)'), passRate.value ?? ''],
+      [label(`Average total (/${TOTAL_MAX})`), round(avg(complete.value.map((r) => r.total)))],
+      [label('Attendance not recorded'), missing.value.attendance],
+      [label('Quiz not taken'), missing.value.quiz],
+      [label('Project not scored'), missing.value.project],
+      [],
+      [{ v: 'Average mark', s: 'header' }, { v: 'Average', s: 'header' }, { v: 'Out of', s: 'header' }, { v: 'Students marked', s: 'header' }],
+      ...components.value.map((c) => [label(c.label), round(c.avg), c.max, c.count]),
+      ...projectParts.value.map((p) => [label(`  ${p.label}`), round(p.avg), p.max, '']),
+      [],
+      [{ v: 'Grade band (total)', s: 'header' }, { v: 'Students', s: 'header' }],
+      ...distribution.value.map((d) => [label(d.label), d.count]),
+      [],
+      [{ v: 'Top performers', s: 'header' }, { v: 'Matric number', s: 'header' }, { v: 'Total', s: 'header' }],
+      ...topStudents.value.map((r) => [r.student.full_name, r.student.matric_number, r.total])
+    ],
+    columns: [{ width: 34 }, { width: 18 }, { width: 10 }, { width: 16 }]
+  }
+
+  downloadXlsx(`aapoly-performance-${stamp}.xlsx`, [studentSheet, summarySheet])
+  toast.success('Spreadsheet downloaded.')
 }
 
 onMounted(load)
@@ -303,7 +380,7 @@ onMounted(load)
       </div>
       <div class="intro-actions">
         <BaseButton size="sm" variant="secondary" :loading="loading" @click="load">Refresh</BaseButton>
-        <BaseButton size="sm" :disabled="!sorted.length" @click="exportCsv">Export CSV</BaseButton>
+        <BaseButton size="sm" :disabled="!sorted.length" @click="exportSpreadsheet">Export spreadsheet</BaseButton>
       </div>
     </section>
 

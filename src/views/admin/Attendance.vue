@@ -23,6 +23,7 @@ import {
   WEEKS as WEEK_COUNT
 } from '@/lib/grading'
 import { toast } from '@/lib/toast'
+import { downloadXlsx } from '@/lib/xlsx'
 
 const WEEKS = Array.from({ length: WEEK_COUNT }, (_, i) => i + 1)
 
@@ -274,13 +275,10 @@ const sessionTotalPresent = computed(() =>
 )
 const sessionTotalPossible = computed(() => cohortStudents.value.length * SESSIONS.length)
 
-/** Escapes a single CSV cell (quotes anything containing a comma, quote or newline). */
-function csvCell(value) {
-  const str = value === null || value === undefined ? '' : String(value)
-  return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str
-}
+const PRESENT = { v: 'Present', s: 'pass' }
+const ABSENT = { v: 'Absent', s: 'muted' }
 
-/** Downloads the active view as a CSV sheet (opens in Excel / Google Sheets). */
+/** Downloads the active view as an Excel spreadsheet (.xlsx). */
 function exportSheet() {
   if (!yearFilter.value || !cohortStudents.value.length) return
   exporting.value = true
@@ -310,15 +308,15 @@ function exportSheet() {
           s.matric_number,
           departmentFromMatric(s.matric_number) || '',
           ...SESSIONS.map((sess) =>
-            sessionKey.value[`${s.id}:${sess.week}:${sess.no}`] ? 'Present' : 'Absent'
+            sessionKey.value[`${s.id}:${sess.week}:${sess.no}`] ? PRESENT : ABSENT
           ),
           present,
           studentActiveWeeks(s.id),
           mark,
-          studentPassed(s.id) ? 'PASS' : 'FAIL'
+          studentPassed(s.id) ? { v: 'PASS', s: 'pass' } : { v: 'FAIL', s: 'fail' }
         ]
       })
-      filename = `attendance-sessions-${cohort}-${stamp}.csv`
+      filename = `attendance-sessions-${cohort}-${stamp}.xlsx`
     } else {
       header = [
         'Student',
@@ -337,28 +335,38 @@ function exportSheet() {
           s.full_name,
           s.matric_number,
           departmentFromMatric(s.matric_number) || '',
-          ...WEEKS.map((w) => (byKey.value[`${s.id}:${w}`] ? 'Present' : 'Absent')),
+          ...WEEKS.map((w) => (byKey.value[`${s.id}:${w}`] ? PRESENT : ABSENT)),
           present,
           studentActiveWeeks(s.id),
           mark,
-          studentPassed(s.id) ? 'PASS' : 'FAIL'
+          studentPassed(s.id) ? { v: 'PASS', s: 'pass' } : { v: 'FAIL', s: 'fail' }
         ]
       })
-      filename = `attendance-weekly-${cohort}-${stamp}.csv`
+      filename = `attendance-weekly-${cohort}-${stamp}.xlsx`
     }
 
-    const csv = [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')
-    // Prepend a BOM so Excel reads the file as UTF-8.
-    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = filename
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    URL.revokeObjectURL(url)
-    toast.success('Attendance sheet downloaded.')
+    const headerRow = header.map((v) => ({ v, s: 'header' }))
+    headerRow.height = view.value === 'sessions' ? 48 : 30
+    const middle = header.length - 7 // the per-week / per-session columns
+    downloadXlsx(filename, [
+      {
+        name: view.value === 'sessions' ? 'Sessions' : 'Weekly',
+        rows: [headerRow, ...rows],
+        columns: [
+          { width: 32 },
+          { width: 20 },
+          { width: 28 },
+          ...Array.from({ length: middle }, () => ({ width: view.value === 'sessions' ? 11 : 9 })),
+          { width: 13 },
+          { width: 12 },
+          { width: 11 },
+          { width: 10 }
+        ],
+        freezeRow: 1,
+        autoFilter: true
+      }
+    ])
+    toast.success('Attendance spreadsheet downloaded.')
   } finally {
     exporting.value = false
   }
@@ -448,7 +456,7 @@ onMounted(load)
           :disabled="!yearFilter || !cohortStudents.length"
           @click="exportSheet"
         >
-          Export sheet
+          Export spreadsheet
         </BaseButton>
       </div>
     </section>
