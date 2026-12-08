@@ -132,7 +132,7 @@ const studentWeekCounts = (studentId) => {
 /**
  * Sessions attended, preferring the per-session grid. When a cohort is marked
  * only on the weekly grid, each present week is treated as a full 3-session week
- * so the 50-mark score still works.
+ * so the attendance mark still works.
  */
 const studentSessionsPresent = (studentId) => {
   const fromSessions = sessionPresentCount(studentId)
@@ -299,7 +299,7 @@ function exportSheet() {
         ...SESSIONS.map((s) => `W${s.week} ${s.weekday} ${s.fullLabel} (${s.mode})`),
         'Total Present',
         'Active Weeks',
-        'Mark /50',
+        `Mark /${ATTENDANCE_MAX}`,
         'Result'
       ]
       rows = cohortStudents.value.map((s) => {
@@ -327,7 +327,7 @@ function exportSheet() {
         ...WEEKS.map((w) => `Week ${w}`),
         'Total Present',
         'Active Weeks',
-        'Mark /50',
+        `Mark /${ATTENDANCE_MAX}`,
         'Result'
       ]
       rows = cohortStudents.value.map((s) => {

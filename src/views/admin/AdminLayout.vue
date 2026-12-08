@@ -34,6 +34,16 @@ const links = [
     icon: 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'
   },
   {
+    name: 'admin-quiz',
+    label: 'Quiz',
+    icon: 'M9 9a3 3 0 1 1 4 2.83c-.6.3-1 .9-1 1.57V14M12 17.5v.01M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z'
+  },
+  {
+    name: 'admin-performance',
+    label: 'Performance',
+    icon: 'M3 3v18h18M7 15l4-4 3 3 5-6'
+  },
+  {
     name: 'admin-projects',
     label: 'Projects',
     icon: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z'

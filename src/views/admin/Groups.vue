@@ -15,7 +15,7 @@ import {
 } from '@/lib/api'
 import { buildGroups } from '@/lib/grouping'
 import { isLastYear } from '@/lib/departments'
-import { PROJECT_MAX } from '@/lib/grading'
+import { PROJECT_MAX, PROJECT_PARTS, projectMark } from '@/lib/grading'
 import { PROJECTS } from '@/data/projects'
 import { toast } from '@/lib/toast'
 
@@ -159,31 +159,50 @@ async function toggleProjectApproved(group) {
   }
 }
 
-// Project mark (out of 50) is entered per student, so each group member is scored
-// on their own (e.g. their presentation). Drafts hold unsaved input by student id.
+// Project mark (out of 40) is entered per student in four parts of 10 —
+// dressing, participation, contribution and team work. Drafts hold unsaved
+// input keyed by "studentId:part".
 const scoreDrafts = ref({})
 const savingScore = ref('')
 
-const scoreValue = (student) =>
-  student.id in scoreDrafts.value ? scoreDrafts.value[student.id] : student.project_score ?? ''
+const draftKey = (student, part) => `${student.id}:${part.key}`
+const partValue = (student, part) => {
+  const key = draftKey(student, part)
+  return key in scoreDrafts.value ? scoreDrafts.value[key] : student[part.key] ?? ''
+}
+const hasDraft = (student) =>
+  PROJECT_PARTS.some((part) => draftKey(student, part) in scoreDrafts.value)
+
+/** Live total while typing, so the lecturer sees the /40 before saving. */
+function draftTotal(student) {
+  const values = PROJECT_PARTS.map((part) => partValue(student, part))
+  if (values.every((v) => v === '' || v === null)) return null
+  return values.reduce((sum, v) => sum + (Number(v) || 0), 0)
+}
 
 async function saveStudentScore(student) {
-  const raw = scoreDrafts.value[student.id]
-  const score =
-    raw === '' || raw === undefined || raw === null ? null : Math.round(Number(raw))
-  if (score !== null && (!Number.isFinite(score) || score < 0 || score > PROJECT_MAX)) {
-    toast.error(`Enter a score between 0 and ${PROJECT_MAX}.`)
-    return
+  const fields = {}
+  for (const part of PROJECT_PARTS) {
+    const raw = partValue(student, part)
+    const value = raw === '' || raw === null || raw === undefined ? null : Math.round(Number(raw))
+    if (value !== null && (!Number.isFinite(value) || value < 0 || value > part.max)) {
+      toast.error(`${part.label} must be between 0 and ${part.max}.`)
+      return
+    }
+    fields[part.key] = value
   }
+  // project_score keeps the /40 total for anything that still reads it.
+  fields.project_score = projectMark(fields)
+
   savingScore.value = student.id
   try {
-    await updateStudent(student.id, { project_score: score })
-    student.project_score = score
-    delete scoreDrafts.value[student.id]
+    await updateStudent(student.id, fields)
+    Object.assign(student, fields)
+    for (const part of PROJECT_PARTS) delete scoreDrafts.value[draftKey(student, part)]
     toast.success(
-      score === null
-        ? `${student.full_name}'s score cleared.`
-        : `${student.full_name} scored ${score}/${PROJECT_MAX}.`
+      fields.project_score === null
+        ? `${student.full_name}'s project score cleared.`
+        : `${student.full_name} scored ${fields.project_score}/${PROJECT_MAX}.`
     )
   } catch (err) {
     toast.error(err.message || 'Could not save the project score.')
@@ -295,28 +314,33 @@ onMounted(load)
                 <span class="name">{{ member.full_name }}</span>
                 <span class="faint matric">{{ member.matric_number }}</span>
               </span>
-              <span class="member-score">
-                <input
-                  type="number"
-                  min="0"
-                  :max="PROJECT_MAX"
-                  class="input score-field"
-                  placeholder="—"
-                  :title="`Score ${member.full_name} out of ${PROJECT_MAX}`"
-                  :value="scoreValue(member)"
-                  @input="scoreDrafts[member.id] = $event.target.value"
-                  @keydown.enter="saveStudentScore(member)"
-                />
-                <span class="faint score-max">/{{ PROJECT_MAX }}</span>
+              <div class="member-score">
+                <label v-for="part in PROJECT_PARTS" :key="part.key" class="part">
+                  <span class="part-label">{{ part.label }}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    :max="part.max"
+                    class="input score-field"
+                    placeholder="—"
+                    :title="`${part.label} for ${member.full_name}, out of ${part.max}`"
+                    :value="partValue(member, part)"
+                    @input="scoreDrafts[draftKey(member, part)] = $event.target.value"
+                    @keydown.enter="saveStudentScore(member)"
+                  />
+                </label>
+                <span class="part-total">
+                  <strong>{{ draftTotal(member) ?? '—' }}</strong><span class="faint">/{{ PROJECT_MAX }}</span>
+                </span>
                 <BaseButton
                   size="sm"
-                  variant="secondary"
+                  :variant="hasDraft(member) ? 'primary' : 'secondary'"
                   :loading="savingScore === member.id"
                   @click="saveStudentScore(member)"
                 >
                   Save
                 </BaseButton>
-              </span>
+              </div>
             </li>
           </ul>
         </article>
@@ -427,18 +451,33 @@ onMounted(load)
   flex-wrap: wrap;
 }
 .member-score {
+  flex-basis: 100%;
   display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 0 4px 42px;
+}
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.part-label {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 600;
 }
 .score-field {
-  width: 66px;
-  padding: 7px 10px;
+  width: 74px;
+  padding: 6px 8px;
   font-size: 14px;
 }
-.score-max {
-  font-size: 13px;
+.part-total {
+  align-self: center;
+  margin-top: 16px;
+  font-size: 14px;
+  min-width: 52px;
 }
 
 .group ul {

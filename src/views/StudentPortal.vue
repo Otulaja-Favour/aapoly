@@ -16,17 +16,18 @@ import {
 import { isLastYear } from '@/lib/departments'
 import {
   ATTENDANCE_MAX,
-  attendanceMark,
-  attendancePassed,
-  countActiveWeeks,
-  countSessionsPresent,
+  attendanceSummary as summariseAttendance,
+  finalGrade,
+  PASS_MARK,
   PROJECT_MAX,
-  SESSIONS_PER_WEEK,
+  PROJECT_PARTS,
+  projectMark,
+  QUIZ_MAX,
   TOTAL_MAX,
   TOTAL_SESSIONS,
-  WEEKS as WEEK_COUNT,
-  weekAttendanceCounts
+  WEEKS as WEEK_COUNT
 } from '@/lib/grading'
+import { quizStatus } from '@/lib/quiz'
 import { isPaystackConfigured, makeReference, payWithPaystack, verifyPayment } from '@/lib/paystack'
 import { toast } from '@/lib/toast'
 
@@ -101,40 +102,38 @@ const mySessionRows = computed(() =>
   sessionAttendance.value.filter((r) => r.student_id === student.value?.id)
 )
 
-/**
- * Attendance mark out of 50, using the same rules as the admin sheet:
- * per-session grid when it has data, otherwise the weekly grid.
- */
-const attendanceSummary = computed(() => {
-  if (!student.value) return null
-  const hasSessions = mySessionRows.value.length > 0
-  const sessionsPresent = hasSessions
-    ? countSessionsPresent(mySessionRows.value)
-    : Math.min(
-        myAttendanceRows.value.filter((r) => r.present).length * SESSIONS_PER_WEEK,
-        TOTAL_SESSIONS
-      )
-  const counts = hasSessions
-    ? weekAttendanceCounts(mySessionRows.value)
-    : Object.fromEntries(
-        myAttendanceRows.value.filter((r) => r.present).map((r) => [r.week, SESSIONS_PER_WEEK])
-      )
-  const mark = attendanceMark(sessionsPresent)
-  return {
-    sessionsPresent,
-    activeWeeks: countActiveWeeks(counts),
-    mark,
-    passed: attendancePassed(mark)
-  }
-})
+/** Attendance mark, using the same rules as the admin sheet. */
+const attendanceSummary = computed(() =>
+  student.value ? summariseAttendance(mySessionRows.value, myAttendanceRows.value) : null
+)
 
-const projectScore = computed(() => student.value?.project_score ?? null)
-const totalScore = computed(() => attendanceSummary.value.mark + (projectScore.value ?? 0))
+// ---- Quiz ----
+// Status comes from /api/quiz so the score is the one the server marked.
+const quiz = ref(null)
+const quizError = ref('')
+async function loadQuizStatus(matricNumber) {
+  quizError.value = ''
+  try {
+    quiz.value = await quizStatus(matricNumber)
+  } catch (err) {
+    quiz.value = null
+    quizError.value = err.message
+  }
+}
+const quizScore = computed(() =>
+  quiz.value?.attempt?.status === 'done' ? quiz.value.attempt.score : null
+)
+
+const projectScore = computed(() => projectMark(student.value))
+const grade = computed(() =>
+  finalGrade({
+    attendance: attendanceSummary.value?.recorded ? attendanceSummary.value.mark : null,
+    quiz: quizScore.value,
+    project: projectScore.value
+  })
+)
 const hasScoreData = computed(
-  () =>
-    myAttendanceRows.value.length > 0 ||
-    mySessionRows.value.length > 0 ||
-    projectScore.value !== null
+  () => Boolean(attendanceSummary.value?.recorded) || quizScore.value !== null || projectScore.value !== null
 )
 
 // Certificate is ready when the admin manually approved it (last-year / no-project
@@ -231,6 +230,7 @@ async function lookup() {
 
     student.value = found
     settings.value = config || {}
+    if (found) loadQuizStatus(found.matric_number)
     allProjects.value = projects || []
     attendance.value = weekly || []
     // Session table is added by a later migration; keep the portal usable until then.
@@ -262,6 +262,7 @@ function reset() {
   settings.value = {}
   attendance.value = []
   sessionAttendance.value = []
+  quiz.value = null
   payOpen.value = false
   searched.value = false
 }
@@ -447,21 +448,49 @@ function reset() {
           </div>
         </section>
 
+        <section v-if="quiz || quizError" class="card quiz-card">
+          <div>
+            <span class="badge brand">Quiz</span>
+            <h3>Web Development quiz</h3>
+            <p v-if="quizError" class="muted">{{ quizError }}</p>
+            <p v-else-if="quiz.attempt?.status === 'done'" class="muted">
+              You scored <strong>{{ quiz.attempt.score }}/{{ QUIZ_MAX }}</strong>. The quiz can only be taken once.
+            </p>
+            <p v-else-if="quiz.attempt?.status === 'in_progress'" class="muted">
+              You've started the quiz — go back in before your time runs out.
+            </p>
+            <p v-else-if="quiz.open" class="muted">
+              {{ quiz.questionCount }} questions · {{ quiz.minutes }} minutes · {{ QUIZ_MAX }} marks.
+              The timer starts as soon as you press Start, and you can only take it once.
+            </p>
+            <p v-else class="muted">The quiz hasn't been opened yet. Your lecturer will start it.</p>
+          </div>
+          <RouterLink
+            v-if="!quizError && (quiz.attempt?.status === 'in_progress' || (quiz.open && !quiz.attempt))"
+            class="quiz-start"
+            :to="{ name: 'quiz', params: { matric: student.matric_number } }"
+          >
+            {{ quiz.attempt ? 'Continue quiz' : 'Start quiz' }}
+          </RouterLink>
+          <span v-else-if="quiz?.attempt?.status === 'done'" class="quiz-done">{{ quiz.attempt.score }}<small>/{{ QUIZ_MAX }}</small></span>
+        </section>
+
         <section v-if="hasScoreData" class="card score-card">
           <div class="score-head">
             <div>
-              <span class="badge brand">Attendance &amp; score</span>
+              <span class="badge brand">Your grade</span>
               <h3>Your score</h3>
             </div>
-            <span class="badge" :class="attendanceSummary.passed ? 'success' : 'danger'">
-              {{ attendanceSummary.passed ? 'Attendance passed' : 'Attendance failed' }}
+            <span v-if="!grade.complete" class="badge">In progress</span>
+            <span v-else class="badge" :class="grade.passed ? 'success' : 'danger'">
+              {{ grade.passed ? 'Passed' : 'Not passed' }}
             </span>
           </div>
           <div class="score-grid">
             <div class="score-cell">
               <span class="score-label">Attendance</span>
               <span class="score-value" :class="attendanceSummary.passed ? 'pass' : 'fail'">
-                {{ attendanceSummary.mark }}<small>/{{ ATTENDANCE_MAX }}</small>
+                {{ attendanceSummary.recorded ? attendanceSummary.mark : '—' }}<small>/{{ ATTENDANCE_MAX }}</small>
               </span>
               <span class="faint score-note">
                 {{ attendanceSummary.sessionsPresent }}/{{ TOTAL_SESSIONS }} sessions ·
@@ -469,18 +498,28 @@ function reset() {
               </span>
             </div>
             <div class="score-cell">
+              <span class="score-label">Quiz</span>
+              <span class="score-value">
+                {{ quizScore === null ? '—' : quizScore }}<small>/{{ QUIZ_MAX }}</small>
+              </span>
+              <span class="faint score-note">{{ quizScore === null ? 'Not taken yet' : 'Marked automatically' }}</span>
+            </div>
+            <div class="score-cell">
               <span class="score-label">Project</span>
               <span class="score-value">
                 {{ projectScore === null ? '—' : projectScore }}<small>/{{ PROJECT_MAX }}</small>
               </span>
               <span class="faint score-note">
-                {{ projectScore === null ? 'Not graded yet' : 'Graded by your lecturer' }}
+                <template v-if="projectScore === null">Not graded yet</template>
+                <template v-else>
+                  <span v-for="(part, i) in PROJECT_PARTS" :key="part.key">{{ i ? ' · ' : '' }}{{ part.label }} {{ student[part.key] ?? '—' }}</span>
+                </template>
               </span>
             </div>
             <div class="score-cell">
               <span class="score-label">Total</span>
-              <span class="score-value">{{ totalScore }}<small>/{{ TOTAL_MAX }}</small></span>
-              <span class="faint score-note">Attendance + project</span>
+              <span class="score-value">{{ grade.total }}<small>/{{ TOTAL_MAX }}</small></span>
+              <span class="faint score-note">Pass mark {{ PASS_MARK }}</span>
             </div>
           </div>
         </section>
@@ -720,6 +759,51 @@ function reset() {
   color: var(--danger, #e5484d);
 }
 
+.quiz-card {
+  padding: 20px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.quiz-card > div {
+  flex: 1 1 320px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.quiz-card h3 {
+  margin: 0;
+}
+.quiz-card p {
+  margin: 0;
+  font-size: 14px;
+}
+.quiz-start {
+  display: inline-flex;
+  align-items: center;
+  padding: 11px 22px;
+  border-radius: var(--radius);
+  background: var(--brand);
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+.quiz-start:hover {
+  background: var(--brand-strong);
+}
+.quiz-done {
+  font-family: var(--font-heading);
+  font-size: 32px;
+  font-weight: 700;
+  color: var(--brand);
+}
+.quiz-done small {
+  font-size: 15px;
+  color: var(--muted);
+}
 .score-card {
   padding: 22px;
   display: flex;
@@ -739,8 +823,13 @@ function reset() {
 }
 .score-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 14px;
+}
+@media (max-width: 900px) {
+  .score-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 .score-cell {
   display: flex;

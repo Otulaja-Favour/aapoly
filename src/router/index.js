@@ -9,6 +9,7 @@ const routes = [
     name: 'certificate',
     component: () => import('@/views/Certificate.vue')
   },
+  { path: '/quiz/:matric', name: 'quiz', component: () => import('@/views/Quiz.vue') },
   {
     path: '/panel/login',
     name: 'admin-login',
@@ -23,7 +24,9 @@ const routes = [
       { path: 'students', name: 'admin-students', component: () => import('@/views/admin/Students.vue') },
       { path: 'groups', name: 'admin-groups', component: () => import('@/views/admin/Groups.vue') },
       { path: 'attendance', name: 'admin-attendance', component: () => import('@/views/admin/Attendance.vue') },
-      { path: 'projects', name: 'admin-projects', component: () => import('@/views/admin/Projects.vue') }
+      { path: 'projects', name: 'admin-projects', component: () => import('@/views/admin/Projects.vue') },
+      { path: 'quiz', name: 'admin-quiz', component: () => import('@/views/admin/Quiz.vue') },
+      { path: 'performance', name: 'admin-performance', component: () => import('@/views/admin/Performance.vue') }
     ]
   },
   { path: '/:pathMatch(.*)*', redirect: '/' }

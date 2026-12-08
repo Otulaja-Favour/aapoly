@@ -171,6 +171,27 @@ export async function clearSessionAttendance(studentIds) {
   return unwrap(await afribase.from('class_session_attendance').delete().in('student_id', studentIds))
 }
 
+/* ----------------------------------------------------------------------- quiz */
+
+/** Quiz attempts (score, timings). Questions/answers are marked by /api/quiz. */
+export async function listQuizAttempts() {
+  return unwrap(
+    await afribase
+      .from('class_quiz_attempts')
+      .select('id,student_id,score,total,started_at,deadline,submitted_at')
+  )
+}
+
+/** Lets one student take the quiz again (removes their attempt). */
+export async function resetQuizAttempt(studentId) {
+  return unwrap(await afribase.from('class_quiz_attempts').delete().eq('student_id', studentId))
+}
+
+/** Removes every quiz attempt (fresh start for a new quiz sitting). */
+export async function clearQuizAttempts() {
+  return unwrap(await afribase.from('class_quiz_attempts').delete().not('id', 'is', null))
+}
+
 /* ------------------------------------------------------------------- settings */
 
 export async function listSettings() {
