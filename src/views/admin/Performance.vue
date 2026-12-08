@@ -7,19 +7,20 @@ import {
   listAttendance,
   listQuizAttempts,
   listSessionAttendance,
-  listStudents
+  listStudents,
+  updateStudent
 } from '@/lib/api'
 import { compareMatricNumbers, departmentCode, isLastYear } from '@/lib/departments'
 import {
   ATTENDANCE_MAX,
   attendanceSummary,
+  effectiveMarks,
   finalGrade,
   PASS_MARK,
   PROJECT_MAX,
   PROJECT_PARTS,
   projectMark,
   QUIZ_MAX,
-  quizMark,
   TOTAL_MAX,
   TOTAL_SESSIONS
 } from '@/lib/grading'
@@ -71,21 +72,93 @@ const records = computed(() => {
   const attemptBy = new Map(attempts.value.map((a) => [a.student_id, a]))
   return students.value.map((student) => {
     const att = attendanceSummary(sessionsBy.get(student.id) || [], weeklyBy.get(student.id) || [])
-    const attendance = att.recorded ? att.mark : null
-    const quiz = quizMark(attemptBy.get(student.id))
-    const project = projectMark(student)
-    const grade = finalGrade({ attendance, quiz, project })
+    const marks = effectiveMarks(student, att, attemptBy.get(student.id))
+    const grade = finalGrade(marks)
     return {
       student,
       dept: isLastYear(student.matric_number) ? 'HND' : departmentCode(student.matric_number),
       sessionsPresent: att.sessionsPresent,
-      attendance,
-      quiz,
-      project,
+      ...marks,
       ...grade
     }
   })
 })
+
+// ---- Editing a student's marks (opened from the expanded row) ----
+// Attendance and quiz are stored as overrides on top of the calculated marks;
+// the project parts are edited directly.
+const EDIT_FIELDS = [
+  { key: 'attendance_override', label: 'Attendance', max: ATTENDANCE_MAX },
+  { key: 'quiz_override', label: 'Quiz', max: QUIZ_MAX },
+  ...PROJECT_PARTS
+]
+const editing = ref(null) // student id
+const editForm = ref({})
+const savingEdit = ref(false)
+
+function startEdit(record) {
+  editing.value = record.student.id
+  editForm.value = Object.fromEntries(
+    EDIT_FIELDS.map((f) => {
+      if (f.key === 'attendance_override') return [f.key, record.attendance ?? '']
+      if (f.key === 'quiz_override') return [f.key, record.quiz ?? '']
+      return [f.key, record.student[f.key] ?? '']
+    })
+  )
+}
+
+const asMark = (raw) => (raw === '' || raw === null || raw === undefined ? null : Math.round(Number(raw)))
+
+async function saveEdit(record) {
+  const fields = {}
+  for (const f of EDIT_FIELDS) {
+    const value = asMark(editForm.value[f.key])
+    if (value !== null && (!Number.isFinite(value) || value < 0 || value > f.max)) {
+      toast.error(`${f.label} must be between 0 and ${f.max}.`)
+      return
+    }
+    fields[f.key] = value
+  }
+  // Only keep an override when it differs from the calculated mark.
+  if (fields.attendance_override === record.calcAttendance) fields.attendance_override = null
+  if (fields.quiz_override === record.calcQuiz) fields.quiz_override = null
+  fields.project_score = projectMark(fields)
+
+  savingEdit.value = true
+  try {
+    await updateStudent(record.student.id, fields)
+    Object.assign(record.student, fields)
+    editing.value = null
+    toast.success(`Marks updated for ${record.student.full_name}.`)
+  } catch (err) {
+    toast.error(
+      /override/.test(err.message)
+        ? 'The database needs updating first: run db/quiz-and-grading.sql in AfriBase.'
+        : err.message || 'Could not save the marks.'
+    )
+  } finally {
+    savingEdit.value = false
+  }
+}
+
+async function resetOverride(record, key) {
+  try {
+    await updateStudent(record.student.id, { [key]: null })
+    record.student[key] = null
+    if (editing.value === record.student.id) {
+      editForm.value[key] =
+        (key === 'attendance_override' ? record.calcAttendance : record.calcQuiz) ?? ''
+    }
+    toast.success('Back to the calculated mark.')
+  } catch (err) {
+    toast.error(err.message || 'Could not reset the mark.')
+  }
+}
+
+/** Live total in the edit form. */
+const editTotal = computed(() =>
+  EDIT_FIELDS.reduce((sum, f) => sum + (Number(asMark(editForm.value[f.key])) || 0), 0)
+)
 
 const departments = computed(() => [...new Set(records.value.map((r) => r.dept).filter(Boolean))].sort())
 
@@ -335,8 +408,14 @@ onMounted(load)
                   <span class="name">{{ r.student.full_name }}</span>
                   <span class="faint matric">{{ r.student.matric_number }}</span>
                 </td>
-                <td class="num">{{ r.attendance ?? '—' }}<span class="faint">/{{ ATTENDANCE_MAX }}</span></td>
-                <td class="num">{{ r.quiz ?? '—' }}<span class="faint">/{{ QUIZ_MAX }}</span></td>
+                <td class="num">
+                  <span v-if="r.attendanceEdited" class="edited" title="Changed by an admin">edited</span>
+                  {{ r.attendance ?? '—' }}<span class="faint">/{{ ATTENDANCE_MAX }}</span>
+                </td>
+                <td class="num">
+                  <span v-if="r.quizEdited" class="edited" title="Changed by an admin">edited</span>
+                  {{ r.quiz ?? '—' }}<span class="faint">/{{ QUIZ_MAX }}</span>
+                </td>
                 <td class="num">{{ r.project ?? '—' }}<span class="faint">/{{ PROJECT_MAX }}</span></td>
                 <td class="num total">{{ r.total }}<span class="faint">/{{ TOTAL_MAX }}</span></td>
                 <td>
@@ -349,12 +428,16 @@ onMounted(load)
                   <div class="detail-grid">
                     <div>
                       <span class="d-label">Attendance</span>
-                      <span>{{ r.sessionsPresent }} of {{ TOTAL_SESSIONS }} sessions</span>
+                      <span>
+                        {{ r.sessionsPresent }} of {{ TOTAL_SESSIONS }} sessions<template v-if="r.attendanceEdited">
+                          (set by admin to {{ r.attendance }})</template>
+                      </span>
                       <span class="mini-track"><span :style="{ width: `${pct(r.attendance, ATTENDANCE_MAX)}%` }" /></span>
                     </div>
                     <div>
                       <span class="d-label">Quiz</span>
-                      <span>{{ r.quiz === null ? 'Not taken' : `${r.quiz} of ${QUIZ_MAX} correct` }}</span>
+                      <span v-if="r.quizEdited">{{ r.quiz }} of {{ QUIZ_MAX }} (set by admin; quiz gave {{ r.calcQuiz ?? 'none' }})</span>
+                      <span v-else>{{ r.quiz === null ? 'Not taken' : `${r.quiz} of ${QUIZ_MAX} correct` }}</span>
                       <span class="mini-track"><span :style="{ width: `${pct(r.quiz, QUIZ_MAX)}%` }" /></span>
                     </div>
                     <div v-for="p in PROJECT_PARTS" :key="p.key">
@@ -366,6 +449,39 @@ onMounted(load)
                   <p v-if="r.complete && !r.passed" class="muted small gap">
                     Needs {{ PASS_MARK - r.total }} more mark{{ PASS_MARK - r.total === 1 ? '' : 's' }} to pass.
                   </p>
+
+                  <div v-if="editing !== r.student.id" class="edit-bar">
+                    <BaseButton size="sm" variant="secondary" @click.stop="startEdit(r)">Edit marks</BaseButton>
+                    <span v-if="r.attendanceEdited || r.quizEdited" class="muted small">
+                      Calculated:
+                      <template v-if="r.attendanceEdited">attendance {{ r.calcAttendance ?? '—' }}
+                        <button class="link" @click.stop="resetOverride(r, 'attendance_override')">reset</button></template>
+                      <template v-if="r.attendanceEdited && r.quizEdited"> · </template>
+                      <template v-if="r.quizEdited">quiz {{ r.calcQuiz ?? '—' }}
+                        <button class="link" @click.stop="resetOverride(r, 'quiz_override')">reset</button></template>
+                    </span>
+                  </div>
+
+                  <form v-else class="edit-form" @click.stop @submit.prevent="saveEdit(r)">
+                    <label v-for="f in EDIT_FIELDS" :key="f.key" class="edit-field">
+                      <span>{{ f.label }} <small class="faint">/{{ f.max }}</small></span>
+                      <input
+                        v-model="editForm[f.key]"
+                        class="input"
+                        type="number"
+                        min="0"
+                        :max="f.max"
+                        placeholder="—"
+                      />
+                      <small v-if="f.key === 'attendance_override'" class="faint">calculated {{ r.calcAttendance ?? '—' }}</small>
+                      <small v-else-if="f.key === 'quiz_override'" class="faint">from quiz {{ r.calcQuiz ?? '—' }}</small>
+                    </label>
+                    <div class="edit-actions">
+                      <span class="edit-total">Total <strong>{{ editTotal }}</strong><span class="faint">/{{ TOTAL_MAX }}</span></span>
+                      <BaseButton size="sm" variant="ghost" type="button" @click="editing = null">Cancel</BaseButton>
+                      <BaseButton size="sm" type="submit" :loading="savingEdit">Save marks</BaseButton>
+                    </div>
+                  </form>
                 </td>
               </tr>
             </template>
@@ -657,6 +773,64 @@ td {
 }
 .gap {
   margin: 12px 0 0;
+}
+.edited {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-radius: 999px;
+  padding: 1px 6px;
+  margin-right: 4px;
+  vertical-align: 1px;
+}
+.edit-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--brand);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.edit-form {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 12px;
+  cursor: default;
+}
+.edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.edit-field small {
+  font-weight: 400;
+}
+.edit-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.edit-total {
+  margin-right: auto;
+  font-size: 14px;
 }
 
 @media (max-width: 720px) {

@@ -103,6 +103,26 @@ export function quizMark(attempt) {
   return attempt?.submitted_at ? Number(attempt.score) || 0 : null
 }
 
+/**
+ * The marks that count, after any admin override: attendance_override and
+ * quiz_override (set from the Performance page) replace the calculated marks.
+ */
+export function effectiveMarks(student, attendance, attempt) {
+  const calcAttendance = attendance?.recorded ? attendance.mark : null
+  const calcQuiz = quizMark(attempt)
+  const hasAttOverride = student?.attendance_override !== null && student?.attendance_override !== undefined
+  const hasQuizOverride = student?.quiz_override !== null && student?.quiz_override !== undefined
+  return {
+    attendance: hasAttOverride ? Number(student.attendance_override) : calcAttendance,
+    quiz: hasQuizOverride ? Number(student.quiz_override) : calcQuiz,
+    project: projectMark(student),
+    calcAttendance,
+    calcQuiz,
+    attendanceEdited: hasAttOverride,
+    quizEdited: hasQuizOverride
+  }
+}
+
 /** Everything that makes up one student's final grade. */
 export function finalGrade({ attendance, quiz, project }) {
   const total = (attendance ?? 0) + (quiz ?? 0) + (project ?? 0)

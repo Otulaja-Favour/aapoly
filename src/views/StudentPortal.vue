@@ -18,6 +18,7 @@ import {
 import { isLastYear } from '@/lib/departments'
 import {
   ATTENDANCE_MAX,
+  attendancePassed,
   attendanceSummary as summariseAttendance,
   finalGrade,
   PASS_MARK,
@@ -138,20 +139,28 @@ function openQuiz(confirmed = false) {
   })
 }
 
-const quizScore = computed(() =>
-  quiz.value?.attempt?.status === 'done' ? quiz.value.attempt.score : null
-)
+// A mark the admin edited on the Performance page replaces the calculated one.
+const isSet = (v) => v !== null && v !== undefined
+const quizScore = computed(() => {
+  if (isSet(student.value?.quiz_override)) return Number(student.value.quiz_override)
+  return quiz.value?.attempt?.status === 'done' ? quiz.value.attempt.score : null
+})
+const attendanceScore = computed(() => {
+  if (isSet(student.value?.attendance_override)) return Number(student.value.attendance_override)
+  return attendanceSummary.value?.recorded ? attendanceSummary.value.mark : null
+})
+const attendanceOk = computed(() => attendanceScore.value !== null && attendancePassed(attendanceScore.value))
 
 const projectScore = computed(() => projectMark(student.value))
 const grade = computed(() =>
   finalGrade({
-    attendance: attendanceSummary.value?.recorded ? attendanceSummary.value.mark : null,
+    attendance: attendanceScore.value,
     quiz: quizScore.value,
     project: projectScore.value
   })
 )
 const hasScoreData = computed(
-  () => Boolean(attendanceSummary.value?.recorded) || quizScore.value !== null || projectScore.value !== null
+  () => attendanceScore.value !== null || quizScore.value !== null || projectScore.value !== null
 )
 
 // Certificate is ready when the admin manually approved it (last-year / no-project
@@ -508,8 +517,8 @@ function reset() {
           <div class="score-grid">
             <div class="score-cell">
               <span class="score-label">Attendance</span>
-              <span class="score-value" :class="attendanceSummary.passed ? 'pass' : 'fail'">
-                {{ attendanceSummary.recorded ? attendanceSummary.mark : '—' }}<small>/{{ ATTENDANCE_MAX }}</small>
+              <span class="score-value" :class="attendanceOk ? 'pass' : 'fail'">
+                {{ attendanceScore ?? '—' }}<small>/{{ ATTENDANCE_MAX }}</small>
               </span>
               <span class="faint score-note">
                 {{ attendanceSummary.sessionsPresent }}/{{ TOTAL_SESSIONS }} sessions ·
@@ -521,7 +530,7 @@ function reset() {
               <span class="score-value">
                 {{ quizScore === null ? '—' : quizScore }}<small>/{{ QUIZ_MAX }}</small>
               </span>
-              <span class="faint score-note">{{ quizScore === null ? 'Not taken yet' : 'Marked automatically' }}</span>
+              <span class="faint score-note">{{ quizScore === null ? 'Not taken yet' : student.quiz_override != null ? 'Set by your lecturer' : 'Marked automatically' }}</span>
             </div>
             <div class="score-cell">
               <span class="score-label">Project</span>

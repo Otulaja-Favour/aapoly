@@ -9,6 +9,12 @@ alter table public.class_students
   add column if not exists project_contribution  integer check (project_contribution  between 0 and 10),
   add column if not exists project_teamwork      integer check (project_teamwork      between 0 and 10);
 
+-- 1b) Admin overrides. When set, they replace the calculated attendance mark
+--     (from the register) or the quiz mark (from the student's attempt).
+alter table public.class_students
+  add column if not exists attendance_override integer check (attendance_override between 0 and 30),
+  add column if not exists quiz_override       integer check (quiz_override       between 0 and 30);
+
 -- 2) One quiz attempt per student. Questions are drawn and marked by the
 --    /api/quiz serverless function; the answer key never reaches the browser.
 create table if not exists public.class_quiz_attempts (
