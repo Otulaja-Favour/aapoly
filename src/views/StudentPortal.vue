@@ -486,6 +486,12 @@ function reset() {
             <p v-else-if="quiz.attempt?.status === 'in_progress'" class="muted">
               You've started the quiz — go back in before your time runs out.
             </p>
+            <p v-else-if="quiz.open && quiz.blocked === 'unpaid'" class="muted">
+              The quiz is open, but only students whose payment has been received can take it. Contact your lecturer if you've paid.
+            </p>
+            <p v-else-if="quiz.open && quiz.blocked === 'group'" class="muted">
+              The quiz is open, but you can only take it once your group's project is marked complete by your lecturer.
+            </p>
             <p v-else-if="quiz.open" class="muted">
               {{ quiz.questionCount }} questions · {{ quiz.minutes }} minutes · {{ QUIZ_MAX }} marks.
               The timer starts as soon as you press Start, and you can only take it once.
@@ -496,7 +502,7 @@ function reset() {
             <p v-else class="muted">The quiz hasn't been opened yet. Your lecturer will start it.</p>
           </div>
           <button
-            v-if="!quizError && (quiz.attempt?.status === 'in_progress' || (quiz.open && !quiz.attempt))"
+            v-if="!quizError && (quiz.attempt?.status === 'in_progress' || (quiz.open && !quiz.attempt && !quiz.blocked))"
             type="button"
             class="quiz-start"
             @click="openQuiz()"

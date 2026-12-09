@@ -11,11 +11,12 @@ import { toast } from '@/lib/toast'
 const route = useRoute()
 const matric = String(route.params.matric || '').toUpperCase()
 
-const state = ref('loading') // loading | error | closed | ready | in_progress | done
+const state = ref('loading') // loading | error | closed | blocked | ready | in_progress | done
 // Opened from a direct link (not the portal's Start button): ask before starting.
 const confirmStartOpen = ref(false)
 const quizInfo = ref(null)
 const notForYou = ref(false)
+const blocked = ref(null) // 'unpaid' | 'group' when the student may not start yet
 const error = ref('')
 const studentName = ref('')
 const questions = ref([])
@@ -137,6 +138,11 @@ async function load(confirmed = false) {
     if (!confirmed && route.query.start !== '1') {
       const info = await quizStatus(matric)
       quizInfo.value = info
+      if (!info.attempt && info.open && info.blocked) {
+        blocked.value = info.blocked
+        state.value = 'blocked'
+        return
+      }
       if (!info.attempt && info.open) {
         state.value = 'ready'
         confirmStartOpen.value = true
@@ -148,6 +154,11 @@ async function load(confirmed = false) {
     if (data.status === 'closed') {
       notForYou.value = Boolean(data.notForYou)
       state.value = 'closed'
+      return
+    }
+    if (data.status === 'blocked') {
+      blocked.value = data.blocked
+      state.value = 'blocked'
       return
     }
     studentName.value = data.studentName
@@ -253,6 +264,18 @@ onBeforeUnmount(stopTimers)
           <p class="muted">Wait for your lecturer to start the quiz, then try again.</p>
         </template>
         <BaseButton variant="secondary" size="sm" @click="load">Check again</BaseButton>
+      </div>
+
+      <div v-else-if="state === 'blocked'" class="card state">
+        <template v-if="blocked === 'unpaid'">
+          <h3>Your payment hasn't been received</h3>
+          <p class="muted">Only students whose payment has been received can take the quiz. Contact your lecturer if you've paid.</p>
+        </template>
+        <template v-else>
+          <h3>Your group's project isn't complete yet</h3>
+          <p class="muted">You can take the quiz once your lecturer marks your group's project as complete.</p>
+        </template>
+        <BaseButton variant="secondary" size="sm" @click="load()">Check again</BaseButton>
       </div>
 
       <div v-else-if="state === 'done'" class="card state result">

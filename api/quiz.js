@@ -153,7 +153,9 @@ export default async function handler(req, res) {
 
   try {
     const [students, settingRows] = await Promise.all([
-      afribase(`class_students?select=id,full_name,matric_number&matric_number=eq.${encodeURIComponent(matric)}`),
+      afribase(
+        `class_students?select=id,full_name,matric_number,has_paid,group_id,certificate_approved&matric_number=eq.${encodeURIComponent(matric)}`
+      ),
       afribase('class_settings?select=key,value&key=in.(quiz_open,quiz_duration_minutes,quiz_cohort)')
     ])
     const student = students?.[0]
@@ -166,6 +168,16 @@ export default async function handler(req, res) {
     const inCohort = (cohort === 'last') === isHnd
     const notForYou = settings.quiz_open === 'true' && !inCohort
     const open = settings.quiz_open === 'true' && inCohort
+
+    // Only students who have paid, and whose group project is marked complete,
+    // may start. Students without a group (HND) use the certificate approval
+    // switch instead, the same rule as the certificate.
+    let groupDone = Boolean(student.certificate_approved)
+    if (!groupDone && student.group_id) {
+      const groups = await afribase(`class_groups?select=project_approved&id=eq.${student.group_id}`)
+      groupDone = Boolean(groups?.[0]?.project_approved)
+    }
+    const blocked = !student.has_paid ? 'unpaid' : !groupDone ? 'group' : null
     const minutes = Number(settings.quiz_duration_minutes) > 0 ? Number(settings.quiz_duration_minutes) : DEFAULT_MINUTES
 
     let attempt = (await afribase(`class_quiz_attempts?student_id=eq.${student.id}`))?.[0] || null
@@ -180,6 +192,7 @@ export default async function handler(req, res) {
       return json(res, 200, {
         open,
         notForYou,
+        blocked,
         minutes,
         questionCount: QUESTION_COUNT,
         attempt: attempt
@@ -195,6 +208,7 @@ export default async function handler(req, res) {
 
       if (!attempt) {
         if (!open) return json(res, 200, { status: 'closed', notForYou })
+        if (blocked) return json(res, 200, { status: 'blocked', blocked })
         const picked = shuffle(QUESTIONS).slice(0, QUESTION_COUNT)
         const now = Date.now()
         const row = {

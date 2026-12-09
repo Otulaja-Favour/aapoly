@@ -5,6 +5,7 @@ import ConfigNotice from '@/components/ConfigNotice.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import StatCard from '@/components/StatCard.vue'
 import {
+  listGroups,
   listQuizAttempts,
   listSettings,
   listStudents,
@@ -53,9 +54,19 @@ function selectYear(value) {
   search.value = ''
 }
 
+const groups = ref([])
+/** Why a student can't start the quiz yet (same rule as the server), or null. */
+function blockedReason(s) {
+  if (!s.has_paid) return 'unpaid'
+  const groupDone =
+    s.certificate_approved || Boolean(groups.value.find((g) => g.id === s.group_id)?.project_approved)
+  return groupDone ? null : 'group'
+}
+const BLOCKED_LABEL = { unpaid: 'Not paid', group: 'Group not complete' }
+
 const attemptFor = (studentId) => attempts.value.find((a) => a.student_id === studentId) || null
-function statusOf(attempt) {
-  if (!attempt) return 'not_started'
+function statusOf(attempt, student) {
+  if (!attempt) return blockedReason(student) || 'not_started'
   if (attempt.submitted_at) return 'done'
   // Past the deadline but not yet marked: the server marks it on the next request.
   return new Date(attempt.deadline).getTime() < Date.now() ? 'expired' : 'in_progress'
@@ -64,7 +75,8 @@ const STATUS_LABEL = {
   done: 'Submitted',
   in_progress: 'Taking it now',
   expired: 'Time ran out',
-  not_started: 'Not started'
+  not_started: 'Not started',
+  ...BLOCKED_LABEL
 }
 
 const rows = computed(() =>
@@ -72,7 +84,7 @@ const rows = computed(() =>
     .filter(inCohort)
     .map((s) => {
       const attempt = attemptFor(s.id)
-      return { student: s, attempt, status: statusOf(attempt) }
+      return { student: s, attempt, status: statusOf(attempt, s) }
     })
     .sort((a, b) => compareMatricNumbers(a.student.matric_number, b.student.matric_number))
 )
@@ -82,6 +94,7 @@ const visibleRows = computed(() => {
     if (filter.value === 'done' && r.status !== 'done') return false
     if (filter.value === 'in_progress' && !['in_progress', 'expired'].includes(r.status)) return false
     if (filter.value === 'not_started' && r.status !== 'not_started') return false
+    if (filter.value === 'blocked' && !BLOCKED_LABEL[r.status]) return false
     if (!q) return true
     return (
       r.student.full_name.toLowerCase().includes(q) ||
@@ -92,6 +105,7 @@ const visibleRows = computed(() => {
 
 const submitted = computed(() => rows.value.filter((r) => r.status === 'done'))
 const inProgress = computed(() => rows.value.filter((r) => r.status === 'in_progress').length)
+const blockedCount = computed(() => rows.value.filter((r) => BLOCKED_LABEL[r.status]).length)
 const average = computed(() => {
   if (!submitted.value.length) return '—'
   const sum = submitted.value.reduce((t, r) => t + (r.attempt.score || 0), 0)
@@ -103,8 +117,9 @@ const time = (iso) =>
 
 async function load(quiet = false) {
   try {
-    const [s, a, st] = await Promise.all([listStudents(), listQuizAttempts(), listSettings()])
+    const [s, a, st, g] = await Promise.all([listStudents(), listQuizAttempts(), listSettings(), listGroups()])
     students.value = s || []
+    groups.value = g || []
     attempts.value = a || []
     settings.value = st || {}
     if (!quiet) {
@@ -222,7 +237,8 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
         <h3>Web Development quiz</h3>
         <p class="muted">
           Each student gets {{ QUIZ_QUESTIONS }} random questions from the 300-question bank, with the
-          options shuffled. They enter their matric number on the student portal, press
+          options shuffled. Only students who have paid and whose group project is marked complete can take it.
+          They enter their matric number on the student portal, press
           <strong>Start quiz</strong>, and answer one question at a time. It's marked automatically when
           they submit or the time runs out. Leaving the quiz page once costs 2 minutes; leaving twice ends it.
           The quiz is worth {{ QUIZ_MAX }} marks (1 per question).
@@ -277,6 +293,7 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
     <section class="stats">
       <StatCard label="Submitted" :value="submitted.length" accent="success" :hint="`of ${cohortCount} students`" />
       <StatCard label="Taking it now" :value="inProgress" accent="muted" hint="timer running" />
+      <StatCard label="Can't take it yet" :value="blockedCount" accent="muted" hint="not paid or group not complete" />
       <StatCard label="Average score" :value="average" accent="muted" :hint="`out of ${QUIZ_MAX}`" />
     </section>
 
@@ -290,6 +307,7 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
             <option value="done">Submitted</option>
             <option value="in_progress">Taking it now</option>
             <option value="not_started">Not started</option>
+            <option value="blocked">Can't take it yet</option>
           </select>
           <BaseButton size="sm" variant="ghost" :disabled="!rows.some((r) => r.attempt)" @click="confirmClear = true">
             Clear all attempts
@@ -321,7 +339,7 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
                 <span class="badge" :class="{
                   success: row.status === 'done',
                   brand: row.status === 'in_progress',
-                  warn: row.status === 'expired',
+                  warn: row.status === 'expired' || Boolean(BLOCKED_LABEL[row.status]),
                   'faint-badge': row.status === 'not_started'
                 }">{{ STATUS_LABEL[row.status] }}</span>
                 <span v-if="row.attempt?.leave_count" class="left-note">
