@@ -5,14 +5,13 @@ import ConfigNotice from '@/components/ConfigNotice.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import StatCard from '@/components/StatCard.vue'
 import {
-  clearQuizAttempts,
   listQuizAttempts,
   listSettings,
   listStudents,
   resetQuizAttempt,
   setSetting
 } from '@/lib/api'
-import { compareMatricNumbers } from '@/lib/departments'
+import { compareMatricNumbers, isLastYear } from '@/lib/departments'
 import { QUIZ_DEFAULT_MINUTES, QUIZ_MAX, QUIZ_QUESTIONS } from '@/lib/grading'
 import { toast } from '@/lib/toast'
 
@@ -32,6 +31,36 @@ let refreshTimer = null
 
 const isOpen = computed(() => settings.value.quiz_open === 'true')
 
+// Which set of students the quiz is for.
+const COHORTS = {
+  current: 'This year',
+  last: 'Last year'
+}
+const cohort = ref('current')
+const savingCohort = ref(false)
+const inCohort = (s) => (cohort.value === 'last') === isLastYear(s.matric_number)
+const yearCounts = computed(() => {
+  const last = students.value.filter((s) => isLastYear(s.matric_number)).length
+  return { current: students.value.length - last, last }
+})
+
+async function selectYear(value) {
+  if (value === cohort.value) return
+  const previous = cohort.value
+  cohort.value = value
+  savingCohort.value = true
+  try {
+    await setSetting('quiz_cohort', value)
+    settings.value = { ...settings.value, quiz_cohort: value }
+    toast.success(`The quiz is now for ${COHORTS[value].toLowerCase()}'s students.`)
+  } catch (err) {
+    toast.error(err.message || 'Could not save which year takes the quiz.')
+    cohort.value = previous
+  } finally {
+    savingCohort.value = false
+  }
+}
+
 const attemptFor = (studentId) => attempts.value.find((a) => a.student_id === studentId) || null
 function statusOf(attempt) {
   if (!attempt) return 'not_started'
@@ -48,6 +77,7 @@ const STATUS_LABEL = {
 
 const rows = computed(() =>
   students.value
+    .filter(inCohort)
     .map((s) => {
       const attempt = attemptFor(s.id)
       return { student: s, attempt, status: statusOf(attempt) }
@@ -85,7 +115,10 @@ async function load(quiet = false) {
     students.value = s || []
     attempts.value = a || []
     settings.value = st || {}
-    if (!quiet) minutes.value = Number(st.quiz_duration_minutes) || QUIZ_DEFAULT_MINUTES
+    if (!quiet) {
+      minutes.value = Number(st.quiz_duration_minutes) || QUIZ_DEFAULT_MINUTES
+      cohort.value = st.quiz_cohort === 'last' ? 'last' : 'current'
+    }
   } catch (err) {
     if (!quiet) {
       toast.error(
@@ -119,7 +152,7 @@ async function toggleQuiz() {
     settings.value = { ...settings.value, quiz_open: next }
     toast.success(
       next === 'true'
-        ? `Quiz started. Students can now take it from the student portal (${minutes.value} minutes each).`
+        ? `Quiz started for ${COHORTS[cohort.value].toLowerCase()}'s students. They can take it from the student portal (${minutes.value} minutes each).`
         : 'Quiz stopped. Students already taking it can still finish within their time.'
     )
   } catch (err) {
@@ -155,10 +188,12 @@ async function confirmReset() {
 async function confirmClearAll() {
   clearing.value = true
   try {
-    await clearQuizAttempts()
-    attempts.value = []
+    // Only this year's attempts; the other year's scores stay.
+    const ids = new Set(rows.value.filter((r) => r.attempt).map((r) => r.student.id))
+    await Promise.all([...ids].map((id) => resetQuizAttempt(id)))
+    attempts.value = attempts.value.filter((a) => !ids.has(a.student_id))
     confirmClear.value = false
-    toast.success('All quiz attempts cleared.')
+    toast.success(`Quiz attempts cleared for ${COHORTS[cohort.value].toLowerCase()}.`)
   } catch (err) {
     toast.error(err.message || 'Could not clear the attempts.')
   } finally {
@@ -181,7 +216,7 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
     <section class="card control">
       <div class="control-text">
         <span class="badge" :class="isOpen ? 'success' : 'faint-badge'">
-          {{ isOpen ? 'Quiz is open' : 'Quiz is closed' }}
+          {{ isOpen ? `Quiz is open · ${COHORTS[cohort]}` : 'Quiz is closed' }}
         </span>
         <h3>Web Development quiz</h3>
         <p class="muted">
@@ -193,6 +228,22 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
         </p>
       </div>
       <div class="control-actions">
+        <div class="minutes">
+          <span>Which year takes the quiz</span>
+          <div class="year-tabs" role="tablist">
+            <button
+              v-for="(label, key) in COHORTS"
+              :key="key"
+              type="button"
+              class="year-tab"
+              :class="{ active: cohort === key }"
+              :disabled="savingCohort"
+              @click="selectYear(key)"
+            >
+              {{ label }} ({{ yearCounts[key] }})
+            </button>
+          </div>
+        </div>
         <label class="minutes">
           <span>Minutes per student</span>
           <span class="minutes-row">
@@ -223,7 +274,7 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
             <option value="in_progress">Taking it now</option>
             <option value="not_started">Not started</option>
           </select>
-          <BaseButton size="sm" variant="ghost" :disabled="!attempts.length" @click="confirmClear = true">
+          <BaseButton size="sm" variant="ghost" :disabled="!rows.some((r) => r.attempt)" @click="confirmClear = true">
             Clear all attempts
           </BaseButton>
         </div>
@@ -294,8 +345,8 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
     />
     <ConfirmModal
       :open="confirmClear"
-      title="Clear every quiz attempt?"
-      message="All quiz scores will be deleted and every student can take the quiz again. This can't be undone."
+      :title="`Clear ${COHORTS[cohort].toLowerCase()}'s quiz attempts?`"
+      :message="`Quiz scores for ${COHORTS[cohort].toLowerCase()}'s students will be deleted and those students can take the quiz again. This can't be undone.`"
       confirm-label="Clear all"
       :loading="clearing"
       @confirm="confirmClearAll"
@@ -350,6 +401,29 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
 }
 .minutes input {
   width: 84px;
+}
+.year-tabs {
+  display: inline-flex;
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  padding: 3px;
+  gap: 2px;
+}
+.year-tab {
+  border: none;
+  background: transparent;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.year-tab.active {
+  background: var(--brand, #2563eb);
+  color: #fff;
 }
 .stats {
   display: grid;

@@ -490,6 +490,9 @@ function reset() {
               {{ quiz.questionCount }} questions · {{ quiz.minutes }} minutes · {{ QUIZ_MAX }} marks.
               The timer starts as soon as you press Start, and you can only take it once.
             </p>
+            <p v-else-if="quiz.notForYou" class="muted">
+              The quiz running now is for another set of students. Your lecturer will open yours.
+            </p>
             <p v-else class="muted">The quiz hasn't been opened yet. Your lecturer will start it.</p>
           </div>
           <button

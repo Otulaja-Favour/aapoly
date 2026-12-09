@@ -15,6 +15,7 @@ const state = ref('loading') // loading | error | closed | ready | in_progress |
 // Opened from a direct link (not the portal's Start button): ask before starting.
 const confirmStartOpen = ref(false)
 const quizInfo = ref(null)
+const notForYou = ref(false)
 const error = ref('')
 const studentName = ref('')
 const questions = ref([])
@@ -145,6 +146,7 @@ async function load(confirmed = false) {
     const data = await startQuiz(matric)
     if (data.status === 'done') return showResult(data)
     if (data.status === 'closed') {
+      notForYou.value = Boolean(data.notForYou)
       state.value = 'closed'
       return
     }
@@ -242,8 +244,14 @@ onBeforeUnmount(stopTimers)
       </div>
 
       <div v-else-if="state === 'closed'" class="card state">
-        <h3>The quiz hasn't started yet</h3>
-        <p class="muted">Wait for your lecturer to start the quiz, then try again.</p>
+        <template v-if="notForYou">
+          <h3>This quiz isn't for your set</h3>
+          <p class="muted">The quiz running now is for another set of students. Your lecturer will open yours.</p>
+        </template>
+        <template v-else>
+          <h3>The quiz hasn't started yet</h3>
+          <p class="muted">Wait for your lecturer to start the quiz, then try again.</p>
+        </template>
         <BaseButton variant="secondary" size="sm" @click="load">Check again</BaseButton>
       </div>
 

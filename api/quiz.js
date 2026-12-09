@@ -154,13 +154,18 @@ export default async function handler(req, res) {
   try {
     const [students, settingRows] = await Promise.all([
       afribase(`class_students?select=id,full_name,matric_number&matric_number=eq.${encodeURIComponent(matric)}`),
-      afribase('class_settings?select=key,value&key=in.(quiz_open,quiz_duration_minutes)')
+      afribase('class_settings?select=key,value&key=in.(quiz_open,quiz_duration_minutes,quiz_cohort)')
     ])
     const student = students?.[0]
     if (!student) return json(res, 404, { error: 'That matric number is not on the class list.' })
 
     const settings = Object.fromEntries((settingRows || []).map((r) => [r.key, r.value]))
-    const open = settings.quiz_open === 'true'
+    // Which year the quiz is for: 'current' (this year, ND, the default) or 'last' (HND).
+    const cohort = settings.quiz_cohort === 'last' ? 'last' : 'current'
+    const isHnd = student.matric_number.toUpperCase().startsWith('HND')
+    const inCohort = (cohort === 'last') === isHnd
+    const notForYou = settings.quiz_open === 'true' && !inCohort
+    const open = settings.quiz_open === 'true' && inCohort
     const minutes = Number(settings.quiz_duration_minutes) > 0 ? Number(settings.quiz_duration_minutes) : DEFAULT_MINUTES
 
     let attempt = (await afribase(`class_quiz_attempts?student_id=eq.${student.id}`))?.[0] || null
@@ -174,6 +179,7 @@ export default async function handler(req, res) {
     if (action === 'status') {
       return json(res, 200, {
         open,
+        notForYou,
         minutes,
         questionCount: QUESTION_COUNT,
         attempt: attempt
@@ -188,7 +194,7 @@ export default async function handler(req, res) {
       if (attempt?.submitted_at) return json(res, 200, doneReply(attempt))
 
       if (!attempt) {
-        if (!open) return json(res, 200, { status: 'closed' })
+        if (!open) return json(res, 200, { status: 'closed', notForYou })
         const picked = shuffle(QUESTIONS).slice(0, QUESTION_COUNT)
         const now = Date.now()
         const row = {
