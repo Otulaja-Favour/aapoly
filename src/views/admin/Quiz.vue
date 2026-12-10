@@ -5,6 +5,7 @@ import ConfigNotice from '@/components/ConfigNotice.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import StatCard from '@/components/StatCard.vue'
 import {
+  extendQuizAttempt,
   listGroups,
   listQuizAttempts,
   listSettings,
@@ -28,6 +29,9 @@ const confirmClear = ref(false)
 const clearing = ref(false)
 const resetTarget = ref(null)
 const resetting = ref(false)
+const extendTarget = ref(null)
+const extendMinutes = ref(5)
+const extending = ref(false)
 let refreshTimer = null
 
 const isOpen = computed(() => settings.value.quiz_open === 'true')
@@ -201,6 +205,38 @@ async function confirmReset() {
   }
 }
 
+function openExtend(student) {
+  extendMinutes.value = 5
+  extendTarget.value = student
+}
+
+function closeExtend() {
+  if (!extending.value) extendTarget.value = null
+}
+
+async function confirmExtend() {
+  const target = extendTarget.value
+  const mins = Math.round(Number(extendMinutes.value))
+  if (!Number.isFinite(mins) || mins < 1 || mins > 180) {
+    toast.error('Enter between 1 and 180 minutes.')
+    return
+  }
+  extending.value = true
+  try {
+    const deadline = await extendQuizAttempt(target.id, mins)
+    const attempt = attempts.value.find((a) => a.student_id === target.id)
+    if (attempt) attempt.deadline = deadline
+    toast.success(
+      `Added ${mins} minute${mins === 1 ? '' : 's'} for ${target.full_name.split(' ')[0]}. They can carry on now.`
+    )
+    extendTarget.value = null
+  } catch (err) {
+    toast.error(err.message || 'Could not add time.')
+  } finally {
+    extending.value = false
+  }
+}
+
 async function confirmClearAll() {
   clearing.value = true
   try {
@@ -354,14 +390,24 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
               <td>{{ time(row.attempt?.started_at) }}</td>
               <td>{{ time(row.attempt?.submitted_at) }}</td>
               <td class="actions">
-                <BaseButton
-                  v-if="row.attempt"
-                  size="sm"
-                  variant="ghost"
-                  @click="resetTarget = row.student"
-                >
-                  Allow retake
-                </BaseButton>
+                <div class="row-actions">
+                  <BaseButton
+                    v-if="row.attempt && !row.attempt.submitted_at"
+                    size="sm"
+                    variant="secondary"
+                    @click="openExtend(row.student)"
+                  >
+                    Add time
+                  </BaseButton>
+                  <BaseButton
+                    v-if="row.attempt"
+                    size="sm"
+                    variant="ghost"
+                    @click="resetTarget = row.student"
+                  >
+                    Allow retake
+                  </BaseButton>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -388,6 +434,25 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
       @confirm="confirmClearAll"
       @cancel="confirmClear = false"
     />
+
+    <Teleport to="body">
+      <div v-if="extendTarget" class="overlay" @click.self="closeExtend">
+        <div class="dialog" role="dialog" aria-modal="true" aria-label="Add time">
+          <h3 class="dlg-title">Add time for {{ extendTarget.full_name.split(' ')[0] }}?</h3>
+          <p class="dlg-msg">
+            This adds to the student's current quiz timer so they can finish. Their clock keeps running.
+          </p>
+          <label class="dlg-field">
+            <span>Minutes to add</span>
+            <input v-model="extendMinutes" class="input" type="number" min="1" max="180" />
+          </label>
+          <div class="dlg-actions">
+            <BaseButton variant="ghost" :disabled="extending" @click="closeExtend">Cancel</BaseButton>
+            <BaseButton variant="primary" :loading="extending" @click="confirmExtend">Add time</BaseButton>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -569,5 +634,54 @@ td {
 .badge.warn {
   background: var(--warning-soft);
   color: var(--warning);
+}
+.row-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(18, 20, 31, 0.45);
+  backdrop-filter: blur(2px);
+}
+.dialog {
+  width: 100%;
+  max-width: 380px;
+  padding: 22px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dlg-title {
+  font-size: 17px;
+}
+.dlg-msg {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.dlg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.dlg-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 6px;
 }
 </style>

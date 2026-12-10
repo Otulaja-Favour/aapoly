@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import BaseButton from '@/components/BaseButton.vue'
 import ConfigNotice from '@/components/ConfigNotice.vue'
@@ -123,6 +123,22 @@ async function loadQuizStatus(matricNumber) {
     quizError.value = err.message
   }
 }
+// The portal is a single page. If the quiz is started from another tab while
+// this one sits idle, re-check when the student returns so the card shows the
+// running quiz instead of a stale "Start quiz" button.
+function refreshQuizOnReturn() {
+  if (document.visibilityState === 'visible' && student.value) {
+    loadQuizStatus(student.value.matric_number)
+  }
+}
+onMounted(() => {
+  document.addEventListener('visibilitychange', refreshQuizOnReturn)
+  window.addEventListener('focus', refreshQuizOnReturn)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', refreshQuizOnReturn)
+  window.removeEventListener('focus', refreshQuizOnReturn)
+})
 // Starting the quiz starts the clock, so ask first. "Continue" skips the question.
 const router = useRouter()
 const confirmQuizOpen = ref(false)
@@ -475,14 +491,16 @@ function reset() {
 
         <section v-if="quiz || quizError" class="card quiz-card">
           <div>
-            <span class="badge brand">Quiz</span>
+            <span class="badge brand">
+              {{ quiz?.attempt?.status === 'in_progress' ? 'Quiz in progress' : 'Quiz' }}
+            </span>
             <h3>Web Development quiz</h3>
             <p v-if="quizError" class="muted">{{ quizError }}</p>
             <p v-else-if="quiz.attempt?.status === 'done'" class="muted">
               You scored <strong>{{ quiz.attempt.score }}/{{ QUIZ_MAX }}</strong>. The quiz can only be taken once.
             </p>
             <p v-else-if="quiz.attempt?.status === 'in_progress'" class="muted">
-              You've started the quiz — go back in before your time runs out.
+              Quiz in progress — you've started, so head back in before your time runs out.
             </p>
             <p v-else-if="quiz.open && quiz.blocked === 'unpaid'" class="muted">
               The quiz is open, but only students whose payment has been received can take it. Contact your lecturer if you've paid.

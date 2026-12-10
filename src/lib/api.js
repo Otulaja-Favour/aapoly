@@ -194,6 +194,27 @@ export async function clearQuizAttempts() {
   return unwrap(await afribase.from('class_quiz_attempts').delete().not('id', 'is', null))
 }
 
+/**
+ * Adds minutes to a running attempt's deadline (used to recover from a glitch).
+ * Extends from now if the deadline already passed, so the time is actually
+ * gained. Returns the new deadline.
+ */
+export async function extendQuizAttempt(studentId, minutes) {
+  const rows = unwrap(
+    await afribase
+      .from('class_quiz_attempts')
+      .select('id,deadline,submitted_at')
+      .eq('student_id', studentId)
+  )
+  const attempt = rows?.[0]
+  if (!attempt) throw new Error('This student has not started the quiz.')
+  if (attempt.submitted_at) throw new Error('This attempt has already been submitted.')
+  const base = Math.max(new Date(attempt.deadline).getTime(), Date.now())
+  const deadline = new Date(base + Math.round(minutes) * 60 * 1000).toISOString()
+  await unwrap(await afribase.from('class_quiz_attempts').update({ deadline }).eq('id', attempt.id))
+  return deadline
+}
+
 /* ------------------------------------------------------------------- settings */
 
 export async function listSettings() {
