@@ -555,7 +555,7 @@ function reset() {
               <span class="score-value">
                 {{ quizScore === null ? '—' : quizScore }}<small>/{{ QUIZ_MAX }}</small>
               </span>
-              <span class="faint score-note">{{ quizScore === null ? 'Not taken yet' : student.quiz_override != null ? 'Set by your lecturer' : 'Marked automatically' }}</span>
+              <span class="faint score-note">{{ quizScore === null ? 'Not taken yet' : 'Marked automatically' }}</span>
             </div>
             <div class="score-cell">
               <span class="score-label">Project</span>
