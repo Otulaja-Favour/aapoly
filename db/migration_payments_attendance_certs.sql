@@ -103,3 +103,16 @@ drop trigger if exists class_students_stamp_approvals on public.class_students;
 create trigger class_students_stamp_approvals
   before insert or update on public.class_students
   for each row execute function public.aapoly_stamp_approvals();
+
+-- 10) One-off backfill for students already approved BEFORE the columns existed.
+--     There is no true record of those times, so we seed the upload date as a
+--     best-effort approximation (payment happened on/after the student was added).
+--     Only fills blanks, so it never overwrites a real timestamp and is safe to
+--     re-run. Delete/adjust this block if you'd rather leave old rows blank.
+update public.class_students
+  set paid_at = created_at
+  where has_paid and paid_at is null;
+
+update public.class_students
+  set certificate_approved_at = created_at
+  where certificate_approved and certificate_approved_at is null;
