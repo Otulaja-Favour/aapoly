@@ -93,7 +93,7 @@ const rows = computed(() =>
       const override =
         s.quiz_override !== null && s.quiz_override !== undefined ? Number(s.quiz_override) : null
       const score = override !== null ? override : attempt?.submitted_at ? Number(attempt.score) || 0 : null
-      return { student: s, attempt, status: statusOf(attempt, s), score, edited: override !== null }
+      return { student: s, attempt, status: statusOf(attempt, s), score }
     })
     .sort((a, b) => compareMatricNumbers(a.student.matric_number, b.student.matric_number))
 )
@@ -388,10 +388,7 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
                 </span>
               </td>
               <td class="num">
-                <strong
-                  v-if="row.score !== null"
-                  :title="row.edited ? 'Adjusted by the lecturer on the Performance page' : undefined"
-                >{{ row.score }}</strong>
+                <strong v-if="row.score !== null">{{ row.score }}</strong>
                 <span v-else class="faint">—</span>
                 <span class="faint">/{{ QUIZ_MAX }}</span>
               </td>

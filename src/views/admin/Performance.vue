@@ -142,20 +142,6 @@ async function saveEdit(record) {
   }
 }
 
-async function resetOverride(record, key) {
-  try {
-    await updateStudent(record.student.id, { [key]: null })
-    record.student[key] = null
-    if (editing.value === record.student.id) {
-      editForm.value[key] =
-        (key === 'attendance_override' ? record.calcAttendance : record.calcQuiz) ?? ''
-    }
-    toast.success('Back to the calculated mark.')
-  } catch (err) {
-    toast.error(err.message || 'Could not reset the mark.')
-  }
-}
-
 /** Live total in the edit form. */
 const editTotal = computed(() =>
   EDIT_FIELDS.reduce((sum, f) => sum + (Number(asMark(editForm.value[f.key])) || 0), 0)
@@ -284,11 +270,9 @@ function exportSpreadsheet() {
   ].map((v) => ({ v, s: 'header' }))
   header.height = 32
 
-  const mark = (value, edited = false) => ({ v: value ?? '', s: edited ? 'edited' : undefined })
+  const mark = (value) => ({ v: value ?? '' })
   const rows = sorted.value.map((r, i) => {
     const notes = []
-    if (r.attendanceEdited) notes.push(`Attendance set by admin (calculated ${r.calcAttendance ?? 'none'})`)
-    if (r.quizEdited) notes.push(`Quiz set by admin (quiz gave ${r.calcQuiz ?? 'none'})`)
     if (r.complete && !r.passed) notes.push(`Needs ${PASS_MARK - r.total} more to pass`)
     return [
       i + 1,
@@ -296,8 +280,8 @@ function exportSpreadsheet() {
       r.student.full_name,
       r.dept,
       `${r.sessionsPresent}/${TOTAL_SESSIONS}`,
-      mark(r.attendance, r.attendanceEdited),
-      mark(r.quiz, r.quizEdited),
+      mark(r.attendance),
+      mark(r.quiz),
       ...PROJECT_PARTS.map((p) => mark(r.student[p.key])),
       mark(r.project),
       { v: r.total, s: 'bold' },
@@ -310,7 +294,7 @@ function exportSpreadsheet() {
     name: 'Students',
     rows: [
       [{ v: 'AAPOLY MSQ — Student performance', s: 'title' }],
-      [{ v: `Exported ${today.toLocaleString()} · ${filters} · Attendance ${ATTENDANCE_MAX} + Quiz ${QUIZ_MAX} + Project ${PROJECT_MAX} = ${TOTAL_MAX}, pass mark ${PASS_MARK}. Shaded marks were set by an admin.`, s: 'subtitle' }],
+      [{ v: `Exported ${today.toLocaleString()} · ${filters} · Attendance ${ATTENDANCE_MAX} + Quiz ${QUIZ_MAX} + Project ${PROJECT_MAX} = ${TOTAL_MAX}, pass mark ${PASS_MARK}.`, s: 'subtitle' }],
       [],
       header,
       ...rows
@@ -486,11 +470,9 @@ onMounted(load)
                   <span class="faint matric">{{ r.student.matric_number }}</span>
                 </td>
                 <td class="num">
-                  <span v-if="r.attendanceEdited" class="edited" title="Changed by an admin">edited</span>
                   {{ r.attendance ?? '—' }}<span class="faint">/{{ ATTENDANCE_MAX }}</span>
                 </td>
                 <td class="num">
-                  <span v-if="r.quizEdited" class="edited" title="Changed by an admin">edited</span>
                   {{ r.quiz ?? '—' }}<span class="faint">/{{ QUIZ_MAX }}</span>
                 </td>
                 <td class="num">{{ r.project ?? '—' }}<span class="faint">/{{ PROJECT_MAX }}</span></td>
@@ -505,16 +487,12 @@ onMounted(load)
                   <div class="detail-grid">
                     <div>
                       <span class="d-label">Attendance</span>
-                      <span>
-                        {{ r.sessionsPresent }} of {{ TOTAL_SESSIONS }} sessions<template v-if="r.attendanceEdited">
-                          (set by admin to {{ r.attendance }})</template>
-                      </span>
+                      <span>{{ r.sessionsPresent }} of {{ TOTAL_SESSIONS }} sessions</span>
                       <span class="mini-track"><span :style="{ width: `${pct(r.attendance, ATTENDANCE_MAX)}%` }" /></span>
                     </div>
                     <div>
                       <span class="d-label">Quiz</span>
-                      <span v-if="r.quizEdited">{{ r.quiz }} of {{ QUIZ_MAX }} (set by admin; quiz gave {{ r.calcQuiz ?? 'none' }})</span>
-                      <span v-else>{{ r.quiz === null ? 'Not taken' : `${r.quiz} of ${QUIZ_MAX} correct` }}</span>
+                      <span>{{ r.quiz === null ? 'Not taken' : `${r.quiz} of ${QUIZ_MAX} correct` }}</span>
                       <span class="mini-track"><span :style="{ width: `${pct(r.quiz, QUIZ_MAX)}%` }" /></span>
                     </div>
                     <div v-for="p in PROJECT_PARTS" :key="p.key">
@@ -529,14 +507,6 @@ onMounted(load)
 
                   <div v-if="editing !== r.student.id" class="edit-bar">
                     <BaseButton size="sm" variant="secondary" @click.stop="startEdit(r)">Edit marks</BaseButton>
-                    <span v-if="r.attendanceEdited || r.quizEdited" class="muted small">
-                      Calculated:
-                      <template v-if="r.attendanceEdited">attendance {{ r.calcAttendance ?? '—' }}
-                        <button class="link" @click.stop="resetOverride(r, 'attendance_override')">reset</button></template>
-                      <template v-if="r.attendanceEdited && r.quizEdited"> · </template>
-                      <template v-if="r.quizEdited">quiz {{ r.calcQuiz ?? '—' }}
-                        <button class="link" @click.stop="resetOverride(r, 'quiz_override')">reset</button></template>
-                    </span>
                   </div>
 
                   <form v-else class="edit-form" @click.stop @submit.prevent="saveEdit(r)">

@@ -31,6 +31,9 @@ const leaveCount = ref(0)
 const warningOpen = ref(false)
 const penaltyMinutes = ref(2)
 let reportingLeave = false
+// True when we come back to an attempt that already has answers (a refresh or
+// reconnect), so we can reassure the student nothing was lost.
+const resumed = ref(false)
 
 // Timer: the server owns the deadline; we only correct for clock differences.
 const deadline = ref(0)
@@ -164,6 +167,7 @@ async function load(confirmed = false) {
     studentName.value = data.studentName
     questions.value = data.questions
     answers.value = { ...data.answers, ...readDraft() }
+    resumed.value = Object.keys(answers.value).length > 0
     leaveCount.value = data.leaveCount || 0
     applyDeadline(data)
     // Resume on the first question not answered yet.
@@ -292,6 +296,14 @@ onBeforeUnmount(stopTimers)
       </div>
 
       <template v-else>
+        <div v-if="resumed" class="resume-note card">
+          <span>
+            You're back — nothing was lost. The clock kept running while you were away, so you have
+            <strong>{{ timeLabel }}</strong> left.
+          </span>
+          <button type="button" class="link" @click="resumed = false">Dismiss</button>
+        </div>
+
         <div class="quiz-bar card">
           <div class="who">
             <strong>{{ studentName }}</strong>
@@ -419,6 +431,29 @@ onBeforeUnmount(stopTimers)
 .big-score small {
   font-size: 22px;
   color: var(--muted);
+}
+
+.resume-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 8px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  background: var(--brand-soft);
+  border-color: var(--brand);
+}
+.resume-note .link {
+  flex: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--brand);
+  cursor: pointer;
 }
 
 .quiz-bar {
