@@ -229,3 +229,49 @@ export async function setSetting(key, value) {
     await afribase.from('class_settings').upsert({ key, value }, { onConflict: 'key' })
   )
 }
+
+/* ---------------------------------------------------------------- school users */
+
+/** Named sign-in accounts for the school role (created by the admin). */
+export async function listSchoolUsers() {
+  return unwrap(await afribase.from('class_users').select())
+}
+
+export async function createSchoolUser(user) {
+  return unwrap(await afribase.from('class_users').insert(user))
+}
+
+export async function deleteSchoolUser(id) {
+  return unwrap(await afribase.from('class_users').delete().eq('id', id))
+}
+
+/** Looks up one school account by username (stored lowercase). */
+export async function findSchoolUser(username) {
+  const rows = unwrap(
+    await afribase.from('class_users').select().eq('username', String(username).toLowerCase())
+  )
+  return Array.isArray(rows) ? rows[0] || null : rows || null
+}
+
+/* ---------------------------------------------------------------- activity log */
+
+/**
+ * Records one action for the audit log. Never throws — logging must not break the
+ * action it is describing, so a missing table (migration not run) just no-ops.
+ */
+export async function logActivity(entry) {
+  try {
+    return unwrap(await afribase.from('class_activity_log').insert(entry))
+  } catch {
+    return null
+  }
+}
+
+/** Most recent activity first. */
+export async function listActivity(limit = 300) {
+  const rows = unwrap(await afribase.from('class_activity_log').select())
+  return (rows || [])
+    .slice()
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    .slice(0, limit)
+}

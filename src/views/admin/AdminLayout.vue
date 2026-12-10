@@ -16,43 +16,63 @@ const links = [
   {
     name: 'admin-dashboard',
     label: 'Dashboard',
+    roles: ['admin'],
     icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'
   },
   {
     name: 'admin-students',
     label: 'Students',
+    roles: ['admin'],
     icon: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75'
   },
   {
     name: 'admin-groups',
     label: 'Groups',
+    roles: ['admin'],
     icon: 'M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5'
   },
   {
     name: 'admin-attendance',
     label: 'Attendance',
+    roles: ['admin'],
     icon: 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'
   },
   {
     name: 'admin-quiz',
     label: 'Quiz',
+    roles: ['admin'],
     icon: 'M9 9a3 3 0 1 1 4 2.83c-.6.3-1 .9-1 1.57V14M12 17.5v.01M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z'
   },
   {
     name: 'admin-performance',
     label: 'Performance',
+    roles: ['admin'],
     icon: 'M3 3v18h18M7 15l4-4 3 3 5-6'
   },
   {
     name: 'admin-projects',
     label: 'Projects',
+    roles: ['admin'],
     icon: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z'
+  },
+  {
+    name: 'admin-school-access',
+    label: 'School',
+    roles: ['admin'],
+    icon: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z'
+  },
+  {
+    name: 'school',
+    label: 'Performance',
+    roles: ['school'],
+    icon: 'M3 3v18h18M7 15l4-4 3 3 5-6'
   }
 ]
 
-const label = computed(() => (auth.user?.role === 'admin' ? 'Administrator' : 'admin'))
+const visibleLinks = computed(() => links.filter((l) => l.roles.includes(auth.user?.role)))
+const label = computed(() => auth.user?.name || auth.user?.role || 'Signed in')
 const pageTitle = computed(
-  () => links.find((l) => l.name === route.name)?.label || 'Admin'
+  () => visibleLinks.value.find((l) => l.name === route.name)?.label || 'Admin'
 )
 
 async function logout() {
@@ -73,7 +93,7 @@ async function logout() {
 
       <nav class="side-nav">
         <RouterLink
-          v-for="link in links"
+          v-for="link in visibleLinks"
           :key="link.name"
           class="side-link"
           :to="{ name: link.name }"

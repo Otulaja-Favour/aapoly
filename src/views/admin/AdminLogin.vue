@@ -11,16 +11,22 @@ const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
 
+const username = ref('')
 const passcode = ref('')
 
 async function submit() {
-  if (!passcode.value) {
-    toast.error('Enter the admin passcode.')
+  if (!username.value.trim() && !passcode.value) {
+    toast.error('Enter the admin passcode, or your username and password.')
     return
   }
   try {
-    await auth.signIn({ passcode: passcode.value })
+    await auth.signIn({ username: username.value, passcode: passcode.value })
     toast.success('Welcome back.')
+    // School staff only ever see the performance view; send them straight there.
+    if (auth.user?.role === 'school') {
+      router.replace({ name: 'school' })
+      return
+    }
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/panel'
     router.replace(redirect)
   } catch (err) {
@@ -39,12 +45,26 @@ async function submit() {
           <Logo />
         </RouterLink>
 
-        <h1>Admin sign in</h1>
-        <p class="muted sub">Enter the admin passcode to manage the class list, groups and projects.</p>
+        <h1>Sign in</h1>
+        <p class="muted sub">
+          Admins: leave the username blank and enter the admin passcode. School staff: use your
+          username and password.
+        </p>
 
         <form class="stack form" @submit.prevent="submit">
           <div class="field">
-            <label for="passcode">Passcode</label>
+            <label for="username">Username <span class="faint">(optional)</span></label>
+            <input
+              id="username"
+              v-model="username"
+              class="input"
+              type="text"
+              placeholder="e.g. school"
+              autocomplete="username"
+            />
+          </div>
+          <div class="field">
+            <label for="passcode">Passcode / password</label>
             <input
               id="passcode"
               v-model="passcode"

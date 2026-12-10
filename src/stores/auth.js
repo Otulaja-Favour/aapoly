@@ -1,11 +1,20 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import { findSchoolUser, logActivity } from '@/lib/api'
 
-// The admin area is protected by a single passcode (not per-user accounts).
-// AfriBase's email confirmation would otherwise block every sign-in, and the
-// class tool only ever has one operator, so a local gate is enough.
+// Two ways in:
+//   • Admin  — the shared passcode from VITE_ADMIN_PASSCODE (no username).
+//   • School — a named account kept in the class_users table, so every action can
+//              be attributed to a real person in the activity log.
 const PASSCODE = import.meta.env.VITE_ADMIN_PASSCODE || ''
 const STORAGE_KEY = 'aapoly.admin.session'
+
+/** SHA-256 of a value as lowercase hex — used for school account passwords. */
+export async function hashSecret(value) {
+  const data = new TextEncoder().encode(String(value))
+  const digest = await crypto.subtle.digest('SHA-256', data)
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref(null)
@@ -13,6 +22,8 @@ export const useAuthStore = defineStore('auth', () => {
   const initialized = ref(false)
 
   const isAuthenticated = computed(() => Boolean(user.value))
+  const isAdmin = computed(() => user.value?.role === 'admin')
+  const isSchool = computed(() => user.value?.role === 'school')
 
   function ready() {
     if (!initialized.value) {
@@ -27,18 +38,43 @@ export const useAuthStore = defineStore('auth', () => {
     return Promise.resolve()
   }
 
-  async function signIn({ passcode }) {
+  async function signIn({ username, passcode } = {}) {
     loading.value = true
     try {
-      if (!PASSCODE) {
-        throw new Error(
-          'No admin passcode is configured. Set VITE_ADMIN_PASSCODE in your .env file.'
-        )
+      const name = String(username || '').trim().toLowerCase()
+
+      if (!name) {
+        // No username → admin passcode sign-in.
+        if (!PASSCODE) {
+          throw new Error(
+            'No admin passcode is configured. Set VITE_ADMIN_PASSCODE in your .env file.'
+          )
+        }
+        if (passcode !== PASSCODE) throw new Error('Incorrect passcode.')
+        user.value = { role: 'admin', name: 'Administrator', since: Date.now() }
+      } else {
+        // Named account (school staff).
+        const account = await findSchoolUser(name)
+        if (!account) throw new Error('No account with that username.')
+        const hash = await hashSecret(passcode)
+        if (hash !== account.password) throw new Error('Incorrect password.')
+        user.value = {
+          id: account.id,
+          role: account.role || 'school',
+          name: account.full_name,
+          username: account.username,
+          since: Date.now()
+        }
+        if (user.value.role === 'school') {
+          logActivity({
+            user_id: account.id,
+            user_name: account.full_name,
+            role: 'school',
+            action: 'Signed in'
+          })
+        }
       }
-      if (passcode !== PASSCODE) {
-        throw new Error('Incorrect passcode.')
-      }
-      user.value = { role: 'admin', since: Date.now() }
+
       localStorage.setItem(STORAGE_KEY, JSON.stringify(user.value))
       return user.value
     } finally {
@@ -47,6 +83,14 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function signOut() {
+    if (user.value?.role === 'school') {
+      logActivity({
+        user_id: user.value.id,
+        user_name: user.value.name,
+        role: 'school',
+        action: 'Signed out'
+      })
+    }
     user.value = null
     try {
       localStorage.removeItem(STORAGE_KEY)
@@ -55,5 +99,5 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  return { user, loading, isAuthenticated, ready, signIn, signOut }
+  return { user, loading, isAuthenticated, isAdmin, isSchool, ready, signIn, signOut }
 })
