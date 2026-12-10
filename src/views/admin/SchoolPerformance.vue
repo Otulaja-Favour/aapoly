@@ -29,10 +29,10 @@ import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/lib/toast'
 import { downloadXlsx } from '@/lib/xlsx'
 
-// Read-only screen for the "school" role: student performance, who has paid and
-// who has not, and certificate status. The only thing they can change is the
-// presentation score (the four project parts). Every action is written to the
-// activity log so the admin can review exactly what they did.
+// Read-only analysis screen for the "school" (lecturer-in-charge) role: student
+// scores, grades, who has paid and who has not, certificates, and class stats.
+// The only thing they can change is the presentation score (the four project
+// parts). Every action is written to the activity log for the admin to review.
 const auth = useAuthStore()
 
 const loading = ref(true)
@@ -41,6 +41,7 @@ const weekly = ref([])
 const sessions = ref([])
 const attempts = ref([])
 
+const tab = ref('overview') // overview | students | fees
 const search = ref('')
 const cohort = ref('all') // all | current | last
 const department = ref('all')
@@ -202,16 +203,25 @@ const avg = (values) => {
   return list.length ? list.reduce((t, v) => t + v, 0) / list.length : null
 }
 const fmt = (v, digits = 1) => (v === null ? '—' : v.toFixed(digits))
+const round = (v) => (v === null ? null : Math.round(v * 10) / 10)
 
 const complete = computed(() => filtered.value.filter((r) => r.complete))
 const passed = computed(() => complete.value.filter((r) => r.passed))
+const failedCount = computed(() => complete.value.length - passed.value.length)
+const incompleteCount = computed(() => filtered.value.length - complete.value.length)
 const passRate = computed(() =>
   complete.value.length ? Math.round((passed.value.length / complete.value.length) * 100) : null
 )
 
 const paidCount = computed(() => filtered.value.filter((r) => r.student.has_paid).length)
 const unpaid = computed(() => filtered.value.filter((r) => !r.student.has_paid))
+const paidPct = computed(() =>
+  filtered.value.length ? Math.round((paidCount.value / filtered.value.length) * 100) : 0
+)
 const certReleased = computed(() => filtered.value.filter((r) => r.student.certificate_approved).length)
+const certPct = computed(() =>
+  filtered.value.length ? Math.round((certReleased.value / filtered.value.length) * 100) : 0
+)
 
 const components = computed(() => [
   { label: 'Attendance', max: ATTENDANCE_MAX, avg: avg(filtered.value.map((r) => r.attendance)) },
@@ -219,13 +229,73 @@ const components = computed(() => [
   { label: 'Project', max: PROJECT_MAX, avg: avg(filtered.value.map((r) => r.project)) }
 ])
 
+const projectParts = computed(() =>
+  PROJECT_PARTS.map((part) => ({
+    ...part,
+    avg: avg(filtered.value.map((r) => (r.student[part.key] ?? null)))
+  }))
+)
+
+/** Total marks in bands of 10, for the distribution chart. */
+const BANDS = [
+  [0, 39, '0–39'],
+  [40, 49, '40–49'],
+  [50, 59, '50–59'],
+  [60, 69, '60–69'],
+  [70, 79, '70–79'],
+  [80, 100, '80–100']
+]
+const distribution = computed(() => {
+  const totals = complete.value.map((r) => r.total)
+  const bands = BANDS.map(([lo, hi, label]) => ({
+    label,
+    passing: lo >= PASS_MARK,
+    count: totals.filter((t) => t >= lo && t <= hi).length
+  }))
+  const peak = Math.max(1, ...bands.map((b) => b.count))
+  return bands.map((b) => ({ ...b, pct: (b.count / peak) * 100 }))
+})
+
+const topStudents = computed(() =>
+  [...complete.value].sort((a, b) => b.total - a.total).slice(0, 5)
+)
+
 const missing = computed(() => ({
   attendance: filtered.value.filter((r) => r.attendance === null).length,
   quiz: filtered.value.filter((r) => r.quiz === null).length,
   project: filtered.value.filter((r) => r.project === null).length
 }))
 
-const pct = (value, max) => (value === null ? 0 : Math.round((value / max) * 100))
+/** Per-department summary: average total, pass rate and how many have paid. */
+const deptBreakdown = computed(() => {
+  const map = new Map()
+  for (const r of filtered.value) {
+    const key = r.dept || '—'
+    if (!map.has(key)) map.set(key, [])
+    map.get(key).push(r)
+  }
+  return [...map.entries()]
+    .map(([dept, rows]) => {
+      const done = rows.filter((r) => r.complete)
+      const pass = done.filter((r) => r.passed)
+      return {
+        dept,
+        count: rows.length,
+        avg: avg(done.map((r) => r.total)),
+        passRate: done.length ? Math.round((pass.length / done.length) * 100) : null,
+        paid: rows.filter((r) => r.student.has_paid).length
+      }
+    })
+    .sort((a, b) => a.dept.localeCompare(b.dept))
+})
+
+const pct = (value, max) => (value === null || value === undefined ? 0 : Math.round((value / max) * 100))
+
+const TABS = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'students', label: 'Students' },
+  { key: 'fees', label: 'Fees & certificates' }
+]
 
 const FILTER_LABELS = {
   cohort: { all: 'All years', current: 'This year (ND)', last: 'Last year (HND)' },
@@ -296,7 +366,6 @@ function exportSpreadsheet() {
   }
 
   const label = (v) => ({ v, s: 'bold' })
-  const round = (n) => (n === null ? '' : Math.round(n * 10) / 10)
   const summarySheet = {
     name: 'Summary',
     rows: [
@@ -307,7 +376,8 @@ function exportSpreadsheet() {
       [label('Students'), filtered.value.length],
       [label('Fully graded'), complete.value.length],
       [label('Passed'), passed.value.length],
-      [label('Failed'), complete.value.length - passed.value.length],
+      [label('Failed'), failedCount.value],
+      [label('Marks still missing'), incompleteCount.value],
       [label('Pass rate (%)'), passRate.value ?? ''],
       [label(`Average total (/${TOTAL_MAX})`), round(avg(complete.value.map((r) => r.total)))],
       [],
@@ -319,14 +389,17 @@ function exportSpreadsheet() {
       [],
       [{ v: 'Average mark', s: 'header' }, { v: 'Average', s: 'header' }, { v: 'Out of', s: 'header' }],
       ...components.value.map((c) => [label(c.label), round(c.avg), c.max]),
-      ...PROJECT_PARTS.map((p) => [label(`  ${p.label}`), round(avg(filtered.value.map((r) => (r.student[p.key] ?? null)))), p.max]),
+      ...projectParts.value.map((p) => [label(`  ${p.label}`), round(p.avg), p.max]),
+      [],
+      [{ v: 'By department', s: 'header' }, { v: 'Students', s: 'header' }, { v: 'Avg total', s: 'header' }, { v: 'Pass rate (%)', s: 'header' }, { v: 'Paid', s: 'header' }],
+      ...deptBreakdown.value.map((d) => [label(d.dept), d.count, round(d.avg), d.passRate ?? '', d.paid]),
       [],
       [{ v: 'Still to grade', s: 'header' }, { v: 'Count', s: 'header' }],
       [label('Attendance not recorded'), missing.value.attendance],
       [label('Quiz not taken'), missing.value.quiz],
       [label('Project not scored'), missing.value.project]
     ],
-    columns: [{ width: 32 }, { width: 18 }, { width: 10 }]
+    columns: [{ width: 32 }, { width: 18 }, { width: 12 }, { width: 14 }, { width: 8 }]
   }
 
   downloadXlsx(`aapoly-performance-${stamp}.xlsx`, [studentSheet, summarySheet])
@@ -348,7 +421,7 @@ onMounted(load)
           Final grade out of {{ TOTAL_MAX }}: attendance {{ ATTENDANCE_MAX }} + quiz {{ QUIZ_MAX }} +
           project presentation {{ PROJECT_MAX }} (dressing, participation, contribution and team work,
           10 each). A student passes with {{ PASS_MARK }} or more once all three are in. You can view
-          and download this sheet, and enter the presentation score — everything else is read-only.
+          and download everything, and enter the presentation score — nothing else is editable.
         </p>
       </div>
       <div class="intro-actions">
@@ -383,51 +456,117 @@ onMounted(load)
 
     <section class="stats">
       <StatCard label="Students" :value="filtered.length" hint="in this view" />
-      <StatCard label="Fees paid" :value="paidCount" accent="success" :hint="`${unpaid.length} still unpaid`" />
-      <StatCard label="Pass rate" :value="passRate === null ? '—' : `${passRate}%`" accent="muted" :hint="`${passed.length} of ${complete.length} graded`" />
+      <StatCard label="Fees paid" :value="`${paidCount} · ${paidPct}%`" accent="success" :hint="`${unpaid.length} still unpaid`" />
+      <StatCard label="Pass rate" :value="passRate === null ? '—' : `${passRate}%`" :hint="`${passed.length} of ${complete.length} graded`" />
       <StatCard label="Average total" :value="fmt(avg(complete.map((r) => r.total)))" accent="muted" :hint="`out of ${TOTAL_MAX}`" />
     </section>
 
-    <section class="analysis">
-      <article class="card panel">
-        <h4>Average by component</h4>
-        <ul class="bars">
-          <li v-for="c in components" :key="c.label">
-            <span class="bar-label">{{ c.label }}</span>
-            <span class="bar-track"><span class="bar-fill" :style="{ width: `${c.avg === null ? 0 : (c.avg / c.max) * 100}%` }" /></span>
-            <span class="bar-value">{{ fmt(c.avg) }}<small>/{{ c.max }}</small></span>
-          </li>
-        </ul>
-      </article>
+    <nav class="tabs">
+      <button
+        v-for="t in TABS"
+        :key="t.key"
+        type="button"
+        class="tab"
+        :class="{ active: tab === t.key }"
+        @click="tab = t.key"
+      >
+        {{ t.label }}
+      </button>
+    </nav>
 
-      <article class="card panel">
-        <h4>Fees &amp; certificates</h4>
-        <ul class="missing">
-          <li><span>Fees paid</span><strong>{{ paidCount }}</strong></li>
-          <li><span>Fees unpaid</span><strong>{{ unpaid.length }}</strong></li>
-          <li><span>Certificates released</span><strong>{{ certReleased }}</strong></li>
-          <li><span>Certificates pending</span><strong>{{ filtered.length - certReleased }}</strong></li>
-        </ul>
-        <h4 class="sub">Unpaid students</h4>
-        <p v-if="!unpaid.length" class="muted small">Everyone in this view has paid.</p>
-        <ul v-else class="chips">
-          <li v-for="r in unpaid" :key="r.student.id">{{ r.student.full_name }}</li>
-        </ul>
-      </article>
+    <p v-if="loading" class="muted">Loading…</p>
 
-      <article class="card panel">
-        <h4>Still to grade</h4>
-        <ul class="missing">
-          <li><span>Attendance not recorded</span><strong>{{ missing.attendance }}</strong></li>
-          <li><span>Quiz not taken</span><strong>{{ missing.quiz }}</strong></li>
-          <li><span>Project not scored</span><strong>{{ missing.project }}</strong></li>
-        </ul>
-      </article>
-    </section>
+    <!-- Overview ------------------------------------------------------------- -->
+    <template v-else-if="tab === 'overview'">
+      <section class="analysis">
+        <article class="card panel">
+          <h4>Average by component</h4>
+          <ul class="bars">
+            <li v-for="c in components" :key="c.label">
+              <span class="bar-label">{{ c.label }}</span>
+              <span class="bar-track"><span class="bar-fill" :style="{ width: `${c.avg === null ? 0 : (c.avg / c.max) * 100}%` }" /></span>
+              <span class="bar-value">{{ fmt(c.avg) }}<small>/{{ c.max }}</small></span>
+            </li>
+          </ul>
+          <h4 class="sub">Project presentation</h4>
+          <ul class="bars">
+            <li v-for="p in projectParts" :key="p.key">
+              <span class="bar-label">{{ p.label }}</span>
+              <span class="bar-track"><span class="bar-fill alt" :style="{ width: `${p.avg === null ? 0 : (p.avg / p.max) * 100}%` }" /></span>
+              <span class="bar-value">{{ fmt(p.avg) }}<small>/{{ p.max }}</small></span>
+            </li>
+          </ul>
+        </article>
 
-    <section class="card table-card">
-      <p v-if="loading" class="muted">Loading…</p>
-      <p v-else-if="!sorted.length" class="muted">No students match these filters.</p>
+        <article class="card panel">
+          <h4>Grade distribution</h4>
+          <p v-if="!complete.length" class="muted small">No student has all three marks yet.</p>
+          <div v-else class="histogram" role="img" :aria-label="distribution.map((b) => `${b.label}: ${b.count}`).join(', ')">
+            <div v-for="b in distribution" :key="b.label" class="col">
+              <span class="col-count">{{ b.count || '' }}</span>
+              <span class="col-bar" :class="{ passing: b.passing }" :style="{ height: `${Math.max(b.pct, b.count ? 4 : 0)}%` }" />
+              <span class="col-label">{{ b.label }}</span>
+            </div>
+          </div>
+          <p class="muted small legend">
+            <span class="swatch fail" /> below {{ PASS_MARK }} <span class="swatch pass" /> pass
+          </p>
+          <ul class="mini-stats">
+            <li><span>Passed</span><strong class="ok">{{ passed.length }}</strong></li>
+            <li><span>Failed</span><strong class="bad">{{ failedCount }}</strong></li>
+            <li><span>Not fully graded</span><strong>{{ incompleteCount }}</strong></li>
+          </ul>
+        </article>
+
+        <article class="card panel">
+          <h4>Top performers</h4>
+          <p v-if="!topStudents.length" class="muted small">Appears once students are fully graded.</p>
+          <ol v-else class="top">
+            <li v-for="r in topStudents" :key="r.student.id">
+              <span class="top-name">{{ r.student.full_name }}</span>
+              <strong>{{ r.total }}</strong>
+            </li>
+          </ol>
+          <h4 class="sub">Still to grade</h4>
+          <ul class="missing">
+            <li><span>Attendance not recorded</span><strong>{{ missing.attendance }}</strong></li>
+            <li><span>Quiz not taken</span><strong>{{ missing.quiz }}</strong></li>
+            <li><span>Project not scored</span><strong>{{ missing.project }}</strong></li>
+          </ul>
+        </article>
+      </section>
+
+      <section class="card panel">
+        <h4>By department</h4>
+        <p v-if="!deptBreakdown.length" class="muted small">No data in this view.</p>
+        <div v-else class="dept-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Department</th>
+                <th class="num">Students</th>
+                <th class="num">Average total</th>
+                <th class="num">Pass rate</th>
+                <th class="num">Paid</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="d in deptBreakdown" :key="d.dept">
+                <td>{{ d.dept }}</td>
+                <td class="num">{{ d.count }}</td>
+                <td class="num">{{ fmt(d.avg) }}<small class="faint">/{{ TOTAL_MAX }}</small></td>
+                <td class="num">{{ d.passRate === null ? '—' : `${d.passRate}%` }}</td>
+                <td class="num">{{ d.paid }}<small class="faint">/{{ d.count }}</small></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+
+    <!-- Students ------------------------------------------------------------- -->
+    <section v-else-if="tab === 'students'" class="card table-card">
+      <p v-if="!sorted.length" class="muted">No students match these filters.</p>
       <div v-else class="table-wrap">
         <table>
           <thead>
@@ -506,6 +645,38 @@ onMounted(load)
         </table>
       </div>
     </section>
+
+    <!-- Fees & certificates -------------------------------------------------- -->
+    <section v-else class="analysis">
+      <article class="card panel">
+        <h4>Fees</h4>
+        <div class="gauge">
+          <span class="gauge-track"><span class="gauge-fill success" :style="{ width: `${paidPct}%` }" /></span>
+          <span class="gauge-label">{{ paidCount }} of {{ filtered.length }} paid · {{ paidPct }}%</span>
+        </div>
+        <ul class="missing">
+          <li><span>Fees paid</span><strong class="ok">{{ paidCount }}</strong></li>
+          <li><span>Fees unpaid</span><strong class="bad">{{ unpaid.length }}</strong></li>
+        </ul>
+        <h4 class="sub">Unpaid students</h4>
+        <p v-if="!unpaid.length" class="muted small">Everyone in this view has paid.</p>
+        <ul v-else class="chips">
+          <li v-for="r in unpaid" :key="r.student.id">{{ r.student.full_name }}</li>
+        </ul>
+      </article>
+
+      <article class="card panel">
+        <h4>Certificates</h4>
+        <div class="gauge">
+          <span class="gauge-track"><span class="gauge-fill success" :style="{ width: `${certPct}%` }" /></span>
+          <span class="gauge-label">{{ certReleased }} of {{ filtered.length }} released · {{ certPct }}%</span>
+        </div>
+        <ul class="missing">
+          <li><span>Certificates released</span><strong class="ok">{{ certReleased }}</strong></li>
+          <li><span>Certificates pending</span><strong>{{ filtered.length - certReleased }}</strong></li>
+        </ul>
+      </article>
+    </section>
   </div>
 </template>
 
@@ -547,10 +718,38 @@ onMounted(load)
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 16px;
 }
+.tabs {
+  display: flex;
+  gap: 4px;
+  background: var(--surface-2);
+  padding: 4px;
+  border-radius: var(--radius);
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.tab {
+  border: 0;
+  background: none;
+  padding: 8px 16px;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tab.active {
+  background: var(--surface);
+  color: var(--brand-strong);
+  box-shadow: var(--shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.06));
+}
 .analysis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 16px;
+  align-items: start;
 }
 .panel {
   padding: 18px 20px;
@@ -581,7 +780,8 @@ onMounted(load)
   font-size: 13.5px;
 }
 .bar-track,
-.mini-track {
+.mini-track,
+.gauge-track {
   height: 8px;
   border-radius: 999px;
   background: var(--surface-2);
@@ -589,7 +789,8 @@ onMounted(load)
   display: block;
 }
 .bar-fill,
-.mini-track > span {
+.mini-track > span,
+.gauge-fill {
   display: block;
   height: 100%;
   border-radius: 999px;
@@ -599,16 +800,94 @@ onMounted(load)
 .mini-track > span.alt {
   background: var(--success);
 }
+.gauge-fill.success {
+  background: var(--success);
+}
 .bar-value {
   text-align: right;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.bar-value small {
+.bar-value small,
+.faint {
   color: var(--faint);
   font-weight: 400;
 }
 
+.histogram {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  height: 150px;
+}
+.col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+}
+.col-count {
+  font-size: 12px;
+  font-weight: 600;
+}
+.col-bar {
+  width: 100%;
+  border-radius: 6px 6px 0 0;
+  background: var(--danger);
+  opacity: 0.75;
+}
+.col-bar.passing {
+  background: var(--success);
+}
+.col-label {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0;
+}
+.swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+.swatch.fail {
+  background: var(--danger);
+  opacity: 0.75;
+}
+.swatch.pass {
+  background: var(--success);
+  margin-left: 8px;
+}
+.mini-stats {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13.5px;
+}
+.mini-stats strong {
+  display: block;
+  font-size: 16px;
+}
+.ok {
+  color: var(--success);
+}
+.bad {
+  color: var(--danger);
+}
+
+.top,
 .missing {
   margin: 0;
   padding: 0;
@@ -618,10 +897,37 @@ onMounted(load)
   gap: 8px;
   font-size: 14px;
 }
+.top {
+  counter-reset: rank;
+}
+.top li,
 .missing li {
   display: flex;
   justify-content: space-between;
   gap: 10px;
+}
+.top li::before {
+  counter-increment: rank;
+  content: counter(rank) '.';
+  color: var(--faint);
+  width: 18px;
+}
+.top-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gauge {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.gauge-label {
+  font-size: 13px;
+  color: var(--muted);
 }
 .chips {
   margin: 0;
@@ -630,7 +936,7 @@ onMounted(load)
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  max-height: 132px;
+  max-height: 160px;
   overflow: auto;
 }
 .chips li {
@@ -642,12 +948,8 @@ onMounted(load)
   white-space: nowrap;
 }
 
-.table-card {
-  padding: 8px 12px;
-}
-.table-wrap {
-  overflow: auto;
-  max-height: 62vh;
+.dept-wrap {
+  overflow-x: auto;
 }
 table {
   width: 100%;
@@ -676,27 +978,6 @@ td {
   padding: 10px;
   border-bottom: 1px solid var(--border);
 }
-/* Keep the header and the name column in view while scrolling the marks. */
-thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--surface);
-}
-.perf-row td:first-child,
-thead th:first-child {
-  position: sticky;
-  left: 0;
-  z-index: 3;
-  background: var(--surface);
-}
-.perf-row:hover td,
-.perf-row.open td {
-  background: var(--surface-2);
-}
-.perf-row {
-  cursor: pointer;
-}
 .num {
   text-align: right;
   white-space: nowrap;
@@ -704,6 +985,35 @@ thead th:first-child {
 }
 .num .sort {
   text-align: right;
+}
+
+.table-card {
+  padding: 8px 12px;
+}
+.table-wrap {
+  overflow: auto;
+  max-height: 62vh;
+}
+/* Keep the header and the name column in view while scrolling the marks. */
+.table-wrap thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+}
+.table-wrap .perf-row td:first-child,
+.table-wrap thead th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  background: var(--surface);
+}
+.table-wrap .perf-row:hover td,
+.table-wrap .perf-row.open td {
+  background: var(--surface-2);
+}
+.perf-row {
+  cursor: pointer;
 }
 .total {
   font-weight: 700;
