@@ -88,7 +88,12 @@ const rows = computed(() =>
     .filter(inCohort)
     .map((s) => {
       const attempt = attemptFor(s.id)
-      return { student: s, attempt, status: statusOf(attempt, s) }
+      // A mark edited on the Performance page (quiz_override) replaces the
+      // automatically marked score, so the results here stay in step.
+      const override =
+        s.quiz_override !== null && s.quiz_override !== undefined ? Number(s.quiz_override) : null
+      const score = override !== null ? override : attempt?.submitted_at ? Number(attempt.score) || 0 : null
+      return { student: s, attempt, status: statusOf(attempt, s), score, edited: override !== null }
     })
     .sort((a, b) => compareMatricNumbers(a.student.matric_number, b.student.matric_number))
 )
@@ -112,7 +117,7 @@ const inProgress = computed(() => rows.value.filter((r) => r.status === 'in_prog
 const blockedCount = computed(() => rows.value.filter((r) => BLOCKED_LABEL[r.status]).length)
 const average = computed(() => {
   if (!submitted.value.length) return '—'
-  const sum = submitted.value.reduce((t, r) => t + (r.attempt.score || 0), 0)
+  const sum = submitted.value.reduce((t, r) => t + (Number(r.score) || 0), 0)
   return (sum / submitted.value.length).toFixed(1)
 })
 
@@ -383,7 +388,10 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
                 </span>
               </td>
               <td class="num">
-                <strong v-if="row.status === 'done'">{{ row.attempt.score }}</strong>
+                <strong
+                  v-if="row.score !== null"
+                  :title="row.edited ? 'Adjusted by the lecturer on the Performance page' : undefined"
+                >{{ row.score }}</strong>
                 <span v-else class="faint">—</span>
                 <span class="faint">/{{ QUIZ_MAX }}</span>
               </td>
