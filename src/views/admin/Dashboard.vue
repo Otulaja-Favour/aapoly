@@ -26,6 +26,13 @@ const unassigned = computed(
   () => students.value.filter((s) => !s.group_id).length
 )
 const paidCount = computed(() => students.value.filter((s) => s.has_paid).length)
+/** Students marked paid since midnight (local time) — today's approvals. */
+const paidToday = computed(() => {
+  const start = new Date()
+  start.setHours(0, 0, 0, 0)
+  const since = start.getTime()
+  return students.value.filter((s) => s.paid_at && new Date(s.paid_at).getTime() >= since).length
+})
 const certReady = computed(
   () =>
     students.value.filter((s) => s.certificate_approved).length +
@@ -135,6 +142,7 @@ async function saveCertSettings() {
     <section class="stats">
       <StatCard label="Students" :value="students.length" hint="uploaded to the class" />
       <StatCard label="Paid" :value="paidCount" accent="success" hint="students who paid" />
+      <StatCard label="Paid today" :value="paidToday" accent="success" hint="approvals made today" />
       <StatCard label="Groups" :value="groups.length" accent="muted" hint="generated so far" />
       <StatCard label="Certificates" :value="certReady" accent="muted" hint="ready to download" />
     </section>

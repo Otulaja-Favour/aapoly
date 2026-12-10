@@ -81,3 +81,25 @@ alter table public.class_students
 alter table public.class_students
   add column if not exists paid_at timestamptz,
   add column if not exists certificate_approved_at timestamptz;
+
+-- 9) Stamp those timestamps in the database itself, so the exact time is recorded
+--    no matter how the row is changed (app, bulk paste, or a manual SQL edit).
+--    Fires only when the flag actually flips, so re-marking an already-paid
+--    student never overwrites the original approval time.
+create or replace function public.aapoly_stamp_approvals()
+returns trigger as $$
+begin
+  if new.has_paid is distinct from coalesce(old.has_paid, false) then
+    new.paid_at := case when new.has_paid then now() else null end;
+  end if;
+  if new.certificate_approved is distinct from coalesce(old.certificate_approved, false) then
+    new.certificate_approved_at := case when new.certificate_approved then now() else null end;
+  end if;
+  return new;
+end;
+$$ language plpgsql;
+
+drop trigger if exists class_students_stamp_approvals on public.class_students;
+create trigger class_students_stamp_approvals
+  before insert or update on public.class_students
+  for each row execute function public.aapoly_stamp_approvals();

@@ -75,6 +75,14 @@ const filtered = computed(() => {
   })
 })
 
+/** Students marked paid since midnight (local time) — today's approvals. */
+const paidToday = computed(() => {
+  const start = new Date()
+  start.setHours(0, 0, 0, 0)
+  const since = start.getTime()
+  return students.value.filter((s) => s.paid_at && new Date(s.paid_at).getTime() >= since).length
+})
+
 watch(yearFilter, () => {
   departmentFilter.value = 'all'
 })
@@ -263,12 +271,12 @@ async function markPaid() {
 
 async function togglePaid(student) {
   const next = !student.has_paid
-  const paid_at = next ? new Date().toISOString() : null
   try {
-    await updateStudent(student.id, { has_paid: next, payment_method: next ? 'manual' : null, paid_at })
+    await updateStudent(student.id, { has_paid: next, payment_method: next ? 'manual' : null })
     student.has_paid = next
     student.payment_method = next ? 'manual' : null
-    student.paid_at = paid_at
+    // Optimistic time for instant feedback; the DB trigger sets the real value.
+    student.paid_at = next ? new Date().toISOString() : null
     toast.info(`${student.full_name.split(' ')[0]} ${next ? 'marked paid' : 'unpaid'}.`)
   } catch (err) {
     toast.error(err.message || 'Could not update payment.')
@@ -277,11 +285,11 @@ async function togglePaid(student) {
 
 async function toggleCertificate(student) {
   const next = !student.certificate_approved
-  const certificate_approved_at = next ? new Date().toISOString() : null
   try {
-    await updateStudent(student.id, { certificate_approved: next, certificate_approved_at })
+    await updateStudent(student.id, { certificate_approved: next })
     student.certificate_approved = next
-    student.certificate_approved_at = certificate_approved_at
+    // Optimistic time for instant feedback; the DB trigger sets the real value.
+    student.certificate_approved_at = next ? new Date().toISOString() : null
     toast.info(`Certificate ${next ? 'approved' : 'revoked'} for ${student.full_name.split(' ')[0]}.`)
   } catch (err) {
     toast.error(err.message || 'Could not update certificate.')
@@ -369,7 +377,7 @@ onBeforeUnmount(() => {
         <div class="roster-head">
           <div>
             <h3>Class list</h3>
-            <p class="muted">{{ students.length }} student{{ students.length === 1 ? '' : 's' }} · {{ students.filter((s) => s.has_paid).length }} paid · {{ students.filter((s) => s.certificate_approved).length }} certificates</p>
+            <p class="muted">{{ students.length }} student{{ students.length === 1 ? '' : 's' }} · {{ students.filter((s) => s.has_paid).length }} paid · <strong>{{ paidToday }} paid today</strong> · {{ students.filter((s) => s.certificate_approved).length }} certificates</p>
           </div>
           <div class="roster-tools">
             <div class="year-tabs" role="tablist">

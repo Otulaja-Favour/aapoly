@@ -96,9 +96,11 @@ export async function markPaidByMatric(matricNumbers, method) {
   const all = await listStudents()
   const matched = all.filter((s) => clean.includes(s.matric_number))
   if (!matched.length) return []
+  // `paid_at` is stamped by a database trigger (see migration), so it stays
+  // correct even for bulk updates and manual edits.
   return updateStudents(
     matched.map((s) => s.id),
-    { has_paid: true, payment_method: method, paid_at: new Date().toISOString() }
+    { has_paid: true, payment_method: method }
   )
 }
 
