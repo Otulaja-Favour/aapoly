@@ -11,7 +11,8 @@ import {
   listSettings,
   listStudents,
   resetQuizAttempt,
-  setSetting
+  setSetting,
+  updateStudent
 } from '@/lib/api'
 import { compareMatricNumbers, isLastYear } from '@/lib/departments'
 import { QUIZ_DEFAULT_MINUTES, QUIZ_MAX, QUIZ_QUESTIONS } from '@/lib/grading'
@@ -199,7 +200,20 @@ async function confirmReset() {
   const target = resetTarget.value
   resetting.value = true
   try {
-    await resetQuizAttempt(target.id)
+    const removed = await resetQuizAttempt(target.id)
+    // If the delete was silently refused (a row was there but nothing came back),
+    // say so instead of pretending it worked.
+    if (Array.isArray(removed) && removed.length === 0) {
+      throw new Error(
+        'The database did not delete the attempt. Re-run db/quiz-and-grading.sql in the AfriBase SQL editor, then try again.'
+      )
+    }
+    // A retake starts the student's quiz mark fresh, so drop any mark that was
+    // set on the student — otherwise the old score would stick around.
+    if (target.quiz_override !== null && target.quiz_override !== undefined) {
+      await updateStudent(target.id, { quiz_override: null })
+      target.quiz_override = null
+    }
     attempts.value = attempts.value.filter((a) => a.student_id !== target.id)
     toast.success(`${target.full_name} can take the quiz again.`)
     resetTarget.value = null
