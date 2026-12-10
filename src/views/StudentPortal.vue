@@ -497,7 +497,7 @@ function reset() {
             <h3>Web Development quiz</h3>
             <p v-if="quizError" class="muted">{{ quizError }}</p>
             <p v-else-if="quiz.attempt?.status === 'done'" class="muted">
-              You scored <strong>{{ quiz.attempt.score }}/{{ QUIZ_MAX }}</strong>. The quiz can only be taken once.
+              You scored <strong>{{ quizScore }}/{{ QUIZ_MAX }}</strong>. The quiz can only be taken once.
             </p>
             <p v-else-if="quiz.attempt?.status === 'in_progress'" class="muted">
               Quiz in progress — you've started, so head back in before your time runs out.
@@ -525,7 +525,7 @@ function reset() {
           >
             {{ quiz.attempt ? 'Continue quiz' : 'Start quiz' }}
           </button>
-          <span v-else-if="quiz?.attempt?.status === 'done'" class="quiz-done">{{ quiz.attempt.score }}<small>/{{ QUIZ_MAX }}</small></span>
+          <span v-else-if="quiz?.attempt?.status === 'done'" class="quiz-done">{{ quizScore }}<small>/{{ QUIZ_MAX }}</small></span>
         </section>
 
         <section v-if="hasScoreData" class="card score-card">
