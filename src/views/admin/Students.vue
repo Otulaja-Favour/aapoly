@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import BaseButton from '@/components/BaseButton.vue'
 import ConfigNotice from '@/components/ConfigNotice.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
@@ -23,6 +23,28 @@ const markingPaid = ref(false)
 const confirmClear = ref(false)
 const pendingDelete = ref(null)
 const deleting = ref(false)
+const now = ref(Date.now())
+let ticker = null
+
+/** Relative "time since approval" so a mistaken approval is easy to spot. */
+function timeAgo(iso) {
+  if (!iso) return ''
+  const seconds = Math.max(0, Math.floor((now.value - new Date(iso).getTime()) / 1000))
+  if (seconds < 5) return 'just now'
+  if (seconds < 60) return `${seconds}s ago`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.floor(hours / 24)
+  if (days < 30) return `${days}d ago`
+  return new Date(iso).toLocaleDateString()
+}
+
+/** Full local timestamp for the tooltip. */
+function fullTime(iso) {
+  return iso ? new Date(iso).toLocaleString() : ''
+}
 
 const groupName = (id) => groups.value.find((g) => g.id === id)?.name || '—'
 const dept = (matricNumber) => departmentFromMatric(matricNumber)
@@ -241,10 +263,12 @@ async function markPaid() {
 
 async function togglePaid(student) {
   const next = !student.has_paid
+  const paid_at = next ? new Date().toISOString() : null
   try {
-    await updateStudent(student.id, { has_paid: next, payment_method: next ? 'manual' : null })
+    await updateStudent(student.id, { has_paid: next, payment_method: next ? 'manual' : null, paid_at })
     student.has_paid = next
     student.payment_method = next ? 'manual' : null
+    student.paid_at = paid_at
     toast.info(`${student.full_name.split(' ')[0]} ${next ? 'marked paid' : 'unpaid'}.`)
   } catch (err) {
     toast.error(err.message || 'Could not update payment.')
@@ -253,9 +277,11 @@ async function togglePaid(student) {
 
 async function toggleCertificate(student) {
   const next = !student.certificate_approved
+  const certificate_approved_at = next ? new Date().toISOString() : null
   try {
-    await updateStudent(student.id, { certificate_approved: next })
+    await updateStudent(student.id, { certificate_approved: next, certificate_approved_at })
     student.certificate_approved = next
+    student.certificate_approved_at = certificate_approved_at
     toast.info(`Certificate ${next ? 'approved' : 'revoked'} for ${student.full_name.split(' ')[0]}.`)
   } catch (err) {
     toast.error(err.message || 'Could not update certificate.')
@@ -276,7 +302,16 @@ async function toggleCertPaid(student) {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  ticker = setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
+})
+
+onBeforeUnmount(() => {
+  if (ticker) clearInterval(ticker)
+})
 </script>
 
 <template>
@@ -411,11 +446,18 @@ onMounted(load)
                 type="button"
                 class="badge toggle"
                 :class="student.has_paid ? 'success' : 'warn'"
-                :title="student.has_paid ? `Paid (${student.payment_method || 'manual'}) — click to undo` : 'Unpaid — click to mark paid'"
+                :title="student.has_paid ? `Paid (${student.payment_method || 'manual'}) ${fullTime(student.paid_at)} — click to undo` : 'Unpaid — click to mark paid'"
                 @click="togglePaid(student)"
               >
                 {{ student.has_paid ? 'Paid' : 'Unpaid' }}
               </button>
+              <span
+                v-if="student.has_paid && student.paid_at"
+                class="when"
+                :title="`Marked paid ${fullTime(student.paid_at)}`"
+              >
+                {{ timeAgo(student.paid_at) }}
+              </span>
               <button
                 type="button"
                 class="badge toggle"
@@ -429,11 +471,18 @@ onMounted(load)
                 type="button"
                 class="badge toggle"
                 :class="student.certificate_approved ? 'success' : 'faint-badge'"
-                :title="student.certificate_approved ? 'Certificate approved — click to revoke' : 'Approve certificate (for last-year / no-project students)'"
+                :title="student.certificate_approved ? `Certificate approved ${fullTime(student.certificate_approved_at)} — click to revoke` : 'Approve certificate (for last-year / no-project students)'"
                 @click="toggleCertificate(student)"
               >
                 {{ student.certificate_approved ? 'Cert ✓' : 'Cert' }}
               </button>
+              <span
+                v-if="student.certificate_approved && student.certificate_approved_at"
+                class="when"
+                :title="`Certificate approved ${fullTime(student.certificate_approved_at)}`"
+              >
+                {{ timeAgo(student.certificate_approved_at) }}
+              </span>
             </span>
             <button type="button" class="del" title="Remove" @click="pendingDelete = student">
               ✕
@@ -550,6 +599,12 @@ onMounted(load)
 .badge.success {
   background: var(--success-soft, #e3f7e8);
   color: var(--success, #1a7f37);
+}
+.when {
+  font-size: 11.5px;
+  color: var(--faint);
+  white-space: nowrap;
+  cursor: default;
 }
 
 .roster {

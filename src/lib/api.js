@@ -98,7 +98,7 @@ export async function markPaidByMatric(matricNumbers, method) {
   if (!matched.length) return []
   return updateStudents(
     matched.map((s) => s.id),
-    { has_paid: true, payment_method: method }
+    { has_paid: true, payment_method: method, paid_at: new Date().toISOString() }
   )
 }
 

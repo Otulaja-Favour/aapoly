@@ -74,3 +74,10 @@ alter table public.class_groups
 --    so the final grade = student project_score + that student's attendance mark.
 alter table public.class_students
   add column if not exists project_score integer check (project_score between 0 and 50);
+
+-- 8) Approval timestamps — when the admin marked a student's payment / certificate
+--    as approved. Lets the admin see how long ago the change was made, so a
+--    mistaken approval (wrong student) can be spotted and undone quickly.
+alter table public.class_students
+  add column if not exists paid_at timestamptz,
+  add column if not exists certificate_approved_at timestamptz;
