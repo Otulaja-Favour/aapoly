@@ -290,7 +290,7 @@ async function toggleCertificate(student) {
     student.certificate_approved = next
     // Optimistic time for instant feedback; the DB trigger sets the real value.
     student.certificate_approved_at = next ? new Date().toISOString() : null
-    toast.info(`Certificate ${next ? 'approved' : 'revoked'} for ${student.full_name.split(' ')[0]}.`)
+    toast.info(`Certificate ${next ? 'released' : 'withdrawn'} for ${student.full_name.split(' ')[0]}.`)
   } catch (err) {
     toast.error(err.message || 'Could not update certificate.')
   }
@@ -377,7 +377,7 @@ onBeforeUnmount(() => {
         <div class="roster-head">
           <div>
             <h3>Class list</h3>
-            <p class="muted">{{ students.length }} student{{ students.length === 1 ? '' : 's' }} · {{ students.filter((s) => s.has_paid).length }} paid · <strong>{{ paidToday }} paid today</strong> · {{ students.filter((s) => s.certificate_approved).length }} certificates</p>
+            <p class="muted">{{ students.length }} student{{ students.length === 1 ? '' : 's' }} · {{ students.filter((s) => s.has_paid).length }} paid · <strong>{{ paidToday }} paid today</strong> · {{ students.filter((s) => s.certificate_approved).length }} released</p>
           </div>
           <div class="roster-tools">
             <div class="year-tabs" role="tablist">
@@ -479,15 +479,15 @@ onBeforeUnmount(() => {
                 type="button"
                 class="badge toggle"
                 :class="student.certificate_approved ? 'success' : 'faint-badge'"
-                :title="student.certificate_approved ? `Certificate approved ${fullTime(student.certificate_approved_at)} — click to revoke` : 'Approve certificate (for last-year / no-project students)'"
+                :title="student.certificate_approved ? `Certificate released ${fullTime(student.certificate_approved_at)} — click to withdraw` : 'Release certificate so this student can download it (the certificate fee still applies)'"
                 @click="toggleCertificate(student)"
               >
-                {{ student.certificate_approved ? 'Cert ✓' : 'Cert' }}
+                {{ student.certificate_approved ? 'Released ✓' : 'Release cert' }}
               </button>
               <span
                 v-if="student.certificate_approved && student.certificate_approved_at"
                 class="when"
-                :title="`Certificate approved ${fullTime(student.certificate_approved_at)}`"
+                :title="`Certificate released ${fullTime(student.certificate_approved_at)}`"
               >
                 {{ timeAgo(student.certificate_approved_at) }}
               </span>

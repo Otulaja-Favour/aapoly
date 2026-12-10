@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { findStudentByMatric, listGroups, listSettings } from '@/lib/api'
+import { findStudentByMatric, listSettings } from '@/lib/api'
 import { isLastYear } from '@/lib/departments'
 import aapolyLogo from '@/assets/aapolys.webp'
 import tops from '@/assets/tops.jpeg'
@@ -11,17 +11,13 @@ const route = useRoute()
 const matric = String(route.params.matric || '').toUpperCase()
 
 const student = ref(null)
-const group = ref(null)
 const settings = ref({})
 const loading = ref(true)
 const error = ref('')
 
-// A student can download their certificate when:
-//  - the admin manually approved it (last-year / no-project students), or
-//  - their group's project was marked complete.
-const certificateReady = computed(
-  () => Boolean(student.value?.certificate_approved || group.value?.project_approved)
-)
+// A student can download their certificate only once the admin has explicitly
+// released it for them.
+const certificateReady = computed(() => Boolean(student.value?.certificate_approved))
 
 // The certificate also stays locked until the download fee has been paid.
 const certificatePaid = computed(() => Boolean(student.value?.certificate_paid))
@@ -78,14 +74,12 @@ const signatories = computed(() => [
 
 onMounted(async () => {
   try {
-    const [found, groups, s] = await Promise.all([
+    const [found, s] = await Promise.all([
       findStudentByMatric(matric),
-      listGroups(),
       listSettings()
     ])
     student.value = found
     settings.value = s || {}
-    group.value = (groups || []).find((g) => g.id === found?.group_id) || null
     if (!found) error.value = 'Student not found.'
   } catch (err) {
     error.value = err.message || 'Could not load certificate.'
@@ -110,12 +104,7 @@ function download() {
 
     <div v-else-if="!certificateReady" class="state">
       <p>
-        Your certificate isn't ready yet.
-        {{
-          group
-            ? 'Wait for your team project to be marked complete by your lecturer.'
-            : 'Contact your lecturer to have your certificate approved.'
-        }}
+        Your certificate isn't ready yet. Contact your lecturer to have it released.
       </p>
       <RouterLink to="/student" class="back-link">← Back to student portal</RouterLink>
     </div>

@@ -300,7 +300,7 @@ onMounted(load)
                 type="button"
                 class="badge toggle"
                 :class="group.project_approved ? 'success' : 'faint-badge'"
-                :title="group.project_approved ? 'Project complete — click to revoke' : 'Mark project complete (unlocks certificates)'"
+                :title="group.project_approved ? 'Project complete — click to revoke' : 'Mark project complete (needed before the quiz)'"
                 @click="toggleProjectApproved(group)"
               >
                 {{ group.project_approved ? 'Project complete ✓' : 'Mark complete' }}

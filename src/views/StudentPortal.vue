@@ -163,11 +163,9 @@ const hasScoreData = computed(
   () => attendanceScore.value !== null || quizScore.value !== null || projectScore.value !== null
 )
 
-// Certificate is ready when the admin manually approved it (last-year / no-project
-// students) or when the student's group project was marked complete.
-const certificateReady = computed(
-  () => Boolean(student.value?.certificate_approved || myGroup.value?.project_approved)
-)
+// The certificate is ready only once the admin has explicitly released it for
+// this student. Group project approval alone no longer unlocks the download.
+const certificateReady = computed(() => Boolean(student.value?.certificate_approved))
 
 // …and it can only be opened once the certificate fee has been paid.
 const certificatePaid = computed(() => Boolean(student.value?.certificate_paid))

@@ -33,13 +33,7 @@ const paidToday = computed(() => {
   const since = start.getTime()
   return students.value.filter((s) => s.paid_at && new Date(s.paid_at).getTime() >= since).length
 })
-const certReady = computed(
-  () =>
-    students.value.filter((s) => s.certificate_approved).length +
-    groups.value.filter((g) => g.project_approved).reduce((sum, g) => {
-      return sum + students.value.filter((s) => s.group_id === g.id).length
-    }, 0)
-)
+const certReady = computed(() => students.value.filter((s) => s.certificate_approved).length)
 const projectName = (id) => projects.value.find((p) => p.id === id)?.name || '—'
 const groupSize = (id) => students.value.filter((s) => s.group_id === id).length
 
@@ -144,7 +138,7 @@ async function saveCertSettings() {
       <StatCard label="Paid" :value="paidCount" accent="success" hint="students who paid" />
       <StatCard label="Paid today" :value="paidToday" accent="success" hint="approvals made today" />
       <StatCard label="Groups" :value="groups.length" accent="muted" hint="generated so far" />
-      <StatCard label="Certificates" :value="certReady" accent="muted" hint="ready to download" />
+      <StatCard label="Certificates" :value="certReady" accent="muted" hint="released to students" />
     </section>
 
     <section class="actions">
