@@ -179,6 +179,10 @@ const hasScoreData = computed(
   () => attendanceScore.value !== null || quizScore.value !== null || projectScore.value !== null
 )
 
+// The result stays hidden until the admin has approved and released it (after the
+// lecturer releases it). Until then the student only sees that it's being reviewed.
+const resultReleased = computed(() => Boolean(student.value?.result_released))
+
 // The certificate is ready only once the admin has explicitly released it for
 // this student. Group project approval alone no longer unlocks the download.
 const certificateReady = computed(() => Boolean(student.value?.certificate_approved))
@@ -528,7 +532,7 @@ function reset() {
           <span v-else-if="quiz?.attempt?.status === 'done'" class="quiz-done">{{ quizScore }}<small>/{{ QUIZ_MAX }}</small></span>
         </section>
 
-        <section v-if="hasScoreData" class="card score-card">
+        <section v-if="resultReleased && hasScoreData" class="card score-card">
           <div class="score-head">
             <div>
               <span class="badge brand">Your grade</span>
@@ -575,6 +579,20 @@ function reset() {
               <span class="faint score-note">Pass mark {{ PASS_MARK }}</span>
             </div>
           </div>
+        </section>
+
+        <section v-else-if="hasScoreData" class="card score-card">
+          <div class="score-head">
+            <div>
+              <span class="badge brand">Your grade</span>
+              <h3>Your result</h3>
+            </div>
+            <span class="badge">Awaiting release</span>
+          </div>
+          <p class="muted score-note">
+            Your marks have been recorded and are being reviewed. They'll show here as soon as
+            they're approved and released by the school.
+          </p>
         </section>
 
         <section class="block">

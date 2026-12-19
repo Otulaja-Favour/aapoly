@@ -150,9 +150,9 @@ onBeforeUnmount(() => {
       <div>
         <h3>School access</h3>
         <p class="muted">
-          Give the school office their own named sign-ins. Each account can only view student
-          performance, fees and certificates, download the sheet, and enter a presentation score.
-          Everything they do is recorded below.
+          Give the school office their own named sign-ins. Each account can view student performance,
+          fees and certificates, download the sheet, and release results for the admin to approve —
+          it can't edit anything. Everything they do is recorded below.
         </p>
       </div>
     </section>

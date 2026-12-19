@@ -9,7 +9,7 @@ import {
   listSessionAttendance,
   listStudents,
   logActivity,
-  updateStudent
+  requestResultRelease
 } from '@/lib/api'
 import { compareMatricNumbers, departmentCode, isLastYear } from '@/lib/departments'
 import {
@@ -20,7 +20,6 @@ import {
   PASS_MARK,
   PROJECT_MAX,
   PROJECT_PARTS,
-  projectMark,
   QUIZ_MAX,
   TOTAL_MAX,
   TOTAL_SESSIONS
@@ -103,55 +102,40 @@ const records = computed(() => {
   })
 })
 
-// ---- Presentation score (the only editable field) ----
-const editing = ref(null) // student id
-const editForm = ref({})
-const savingEdit = ref(false)
+// ---- Release results (the only action) ----
+// The school role is view-only. Its one action is releasing results, which raises
+// a request for the admin; only the admin's approval makes them visible to students.
+const releasing = ref(false)
 
-function startEdit(record) {
-  editing.value = record.student.id
-  editForm.value = Object.fromEntries(
-    PROJECT_PARTS.map((p) => [p.key, record.student[p.key] ?? ''])
+const releaseLabel = (student) =>
+  student.result_released ? 'Released' : student.result_release_requested ? 'Awaiting admin' : 'Draft'
+
+async function releaseResults(records) {
+  const targets = records.filter(
+    (r) => !r.student.result_released && !r.student.result_release_requested
   )
-}
-
-const asMark = (raw) => (raw === '' || raw === null || raw === undefined ? null : Math.round(Number(raw)))
-
-async function savePresentation(record) {
-  const fields = {}
-  for (const p of PROJECT_PARTS) {
-    const value = asMark(editForm.value[p.key])
-    if (value !== null && (!Number.isFinite(value) || value < 0 || value > p.max)) {
-      toast.error(`${p.label} must be between 0 and ${p.max}.`)
-      return
-    }
-    fields[p.key] = value
+  if (!targets.length) {
+    toast.info('Those results are already released or already sent for approval.')
+    return
   }
-  fields.project_score = projectMark(fields)
-
-  savingEdit.value = true
+  releasing.value = true
+  const ids = targets.map((r) => r.student.id)
   try {
-    await updateStudent(record.student.id, fields)
-    Object.assign(record.student, fields)
-    editing.value = null
+    await requestResultRelease(ids)
+    for (const r of targets) r.student.result_release_requested = true
     log(
-      'Set presentation score',
-      `${record.student.full_name} (${record.student.matric_number}): ${PROJECT_PARTS.map(
-        (p) => `${p.label} ${fields[p.key] ?? '—'}`
-      ).join(', ')} → ${fields.project_score ?? 0}/${PROJECT_MAX}`
+      'Released results',
+      `${ids.length} result${ids.length === 1 ? '' : 's'} sent to the admin for approval`
     )
-    toast.success(`Presentation score saved for ${record.student.full_name}.`)
+    toast.success(
+      `${ids.length} result${ids.length === 1 ? '' : 's'} sent to the admin for approval.`
+    )
   } catch (err) {
-    toast.error(err.message || 'Could not save the presentation score.')
+    toast.error(err.message || 'Could not release the results.')
   } finally {
-    savingEdit.value = false
+    releasing.value = false
   }
 }
-
-/** Live presentation total in the edit form. */
-const editTotal = computed(() =>
-  PROJECT_PARTS.reduce((sum, p) => sum + (Number(asMark(editForm.value[p.key])) || 0), 0)
-)
 
 const departments = computed(() => [...new Set(records.value.map((r) => r.dept).filter(Boolean))].sort())
 
@@ -187,6 +171,11 @@ const sorted = computed(() => {
     return dir * (av - bv) || compareMatricNumbers(a.student.matric_number, b.student.matric_number)
   })
 })
+
+/** How many results in the current view still need releasing. */
+const sortedPendingRelease = computed(
+  () => sorted.value.filter((r) => !r.student.result_released && !r.student.result_release_requested).length
+)
 
 function sortBy(key) {
   if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
@@ -420,13 +409,17 @@ onMounted(load)
         <p class="muted">
           Final grade out of {{ TOTAL_MAX }}: attendance {{ ATTENDANCE_MAX }} + quiz {{ QUIZ_MAX }} +
           project presentation {{ PROJECT_MAX }} (dressing, participation, contribution and team work,
-          10 each). A student passes with {{ PASS_MARK }} or more once all three are in. You can view
-          and download everything, and enter the presentation score — nothing else is editable.
+          10 each). A student passes with {{ PASS_MARK }} or more once all three are in. This area is
+          view-only — you can view and download everything. To make results visible to the students,
+          release them; the admin then approves the release.
         </p>
       </div>
       <div class="intro-actions">
         <BaseButton size="sm" variant="secondary" :loading="loading" @click="load">Refresh</BaseButton>
-        <BaseButton size="sm" :disabled="!sorted.length" @click="exportSpreadsheet">Download spreadsheet</BaseButton>
+        <BaseButton size="sm" variant="secondary" :disabled="!sorted.length" @click="exportSpreadsheet">Download spreadsheet</BaseButton>
+        <BaseButton size="sm" :loading="releasing" :disabled="!sortedPendingRelease" @click="releaseResults(sorted)">
+          Release results{{ sortedPendingRelease ? ` (${sortedPendingRelease})` : '' }}
+        </BaseButton>
       </div>
     </section>
 
@@ -574,6 +567,7 @@ onMounted(load)
               <th><button class="sort" @click="sortBy('name')">Student {{ arrow('name') }}</button></th>
               <th>Fees</th>
               <th>Certificate</th>
+              <th>Release</th>
               <th class="num"><button class="sort" @click="sortBy('attendance')">Attendance {{ arrow('attendance') }}</button></th>
               <th class="num"><button class="sort" @click="sortBy('quiz')">Quiz {{ arrow('quiz') }}</button></th>
               <th class="num"><button class="sort" @click="sortBy('project')">Project {{ arrow('project') }}</button></th>
@@ -594,6 +588,11 @@ onMounted(load)
                 <td>
                   <span class="badge" :class="r.student.certificate_approved ? 'success' : 'faint-badge'">{{ r.student.certificate_approved ? 'Released' : 'Pending' }}</span>
                 </td>
+                <td>
+                  <span class="badge" :class="r.student.result_released ? 'success' : (r.student.result_release_requested ? 'brand' : 'faint-badge')">
+                    {{ releaseLabel(r.student) }}
+                  </span>
+                </td>
                 <td class="num">{{ r.attendance ?? '—' }}<span class="faint">/{{ ATTENDANCE_MAX }}</span></td>
                 <td class="num">{{ r.quiz ?? '—' }}<span class="faint">/{{ QUIZ_MAX }}</span></td>
                 <td class="num">{{ r.project ?? '—' }}<span class="faint">/{{ PROJECT_MAX }}</span></td>
@@ -604,7 +603,7 @@ onMounted(load)
                 </td>
               </tr>
               <tr v-if="expanded === r.student.id" class="detail">
-                <td colspan="8">
+                <td colspan="9">
                   <div class="detail-grid">
                     <div>
                       <span class="d-label">Attendance</span>
@@ -623,21 +622,19 @@ onMounted(load)
                     </div>
                   </div>
 
-                  <div v-if="editing !== r.student.id" class="edit-bar">
-                    <BaseButton size="sm" variant="secondary" @click.stop="startEdit(r)">Add presentation score</BaseButton>
+                  <div class="edit-bar">
+                    <template v-if="r.student.result_released">
+                      <span class="badge success">Result released to the student</span>
+                    </template>
+                    <template v-else-if="r.student.result_release_requested">
+                      <span class="badge brand">Sent to the admin for approval</span>
+                    </template>
+                    <template v-else>
+                      <BaseButton size="sm" :loading="releasing" @click.stop="releaseResults([r])">
+                        Release result
+                      </BaseButton>
+                    </template>
                   </div>
-
-                  <form v-else class="edit-form" @click.stop @submit.prevent="savePresentation(r)">
-                    <label v-for="f in PROJECT_PARTS" :key="f.key" class="edit-field">
-                      <span>{{ f.label }} <small class="faint">/{{ f.max }}</small></span>
-                      <input v-model="editForm[f.key]" class="input" type="number" min="0" :max="f.max" placeholder="—" />
-                    </label>
-                    <div class="edit-actions">
-                      <span class="edit-total">Presentation <strong>{{ editTotal }}</strong><span class="faint">/{{ PROJECT_MAX }}</span></span>
-                      <BaseButton size="sm" variant="ghost" type="button" @click="editing = null">Cancel</BaseButton>
-                      <BaseButton size="sm" type="submit" :loading="savingEdit">Save score</BaseButton>
-                    </div>
-                  </form>
                 </td>
               </tr>
             </template>
@@ -1069,36 +1066,6 @@ td {
   gap: 12px;
   flex-wrap: wrap;
   margin-top: 14px;
-}
-.edit-form {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-  gap: 12px;
-  cursor: default;
-}
-.edit-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
-  font-weight: 600;
-}
-.edit-field small {
-  font-weight: 400;
-}
-.edit-actions {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.edit-total {
-  margin-right: auto;
-  font-size: 14px;
 }
 
 @media (max-width: 720px) {

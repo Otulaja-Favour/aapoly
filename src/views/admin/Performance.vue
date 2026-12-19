@@ -8,6 +8,7 @@ import {
   listQuizAttempts,
   listSessionAttendance,
   listStudents,
+  publishResults,
   updateStudent
 } from '@/lib/api'
 import { compareMatricNumbers, departmentCode, isLastYear } from '@/lib/departments'
@@ -146,6 +147,68 @@ async function saveEdit(record) {
 const editTotal = computed(() =>
   EDIT_FIELDS.reduce((sum, f) => sum + (Number(asMark(editForm.value[f.key])) || 0), 0)
 )
+
+// ---- Result release (admin approval) ----
+// A student only sees a result once the admin releases it here. The lecturer's
+// release raises a request that shows up as "Requested".
+const publishingId = ref(null)
+const publishingAll = ref(false)
+
+const releaseLabel = (student) =>
+  student.result_released ? 'Released' : student.result_release_requested ? 'Requested' : 'Draft'
+
+async function publishOne(record) {
+  publishingId.value = record.student.id
+  try {
+    await updateStudent(record.student.id, { result_released: true, result_release_requested: false })
+    record.student.result_released = true
+    record.student.result_release_requested = false
+    toast.success(`Result released for ${record.student.full_name}.`)
+  } catch (err) {
+    toast.error(err.message || 'Could not release the result.')
+  } finally {
+    publishingId.value = null
+  }
+}
+
+async function withdrawOne(record) {
+  publishingId.value = record.student.id
+  try {
+    await updateStudent(record.student.id, { result_released: false })
+    record.student.result_released = false
+    toast.info(`Result withdrawn for ${record.student.full_name}.`)
+  } catch (err) {
+    toast.error(err.message || 'Could not withdraw the result.')
+  } finally {
+    publishingId.value = null
+  }
+}
+
+/** Results the lecturer has released and are waiting for approval. */
+const requestedResults = computed(() =>
+  records.value.filter((r) => r.student.result_release_requested && !r.student.result_released)
+)
+
+async function publishRequested() {
+  if (!requestedResults.value.length) {
+    toast.info('No release requests are waiting.')
+    return
+  }
+  const targets = requestedResults.value
+  publishingAll.value = true
+  try {
+    await publishResults(targets.map((r) => r.student.id))
+    for (const r of targets) {
+      r.student.result_released = true
+      r.student.result_release_requested = false
+    }
+    toast.success(`${targets.length} result${targets.length === 1 ? '' : 's'} released to students.`)
+  } catch (err) {
+    toast.error(err.message || 'Could not release the results.')
+  } finally {
+    publishingAll.value = false
+  }
+}
 
 const departments = computed(() => [...new Set(records.value.map((r) => r.dept).filter(Boolean))].sort())
 
@@ -364,7 +427,10 @@ onMounted(load)
       </div>
       <div class="intro-actions">
         <BaseButton size="sm" variant="secondary" :loading="loading" @click="load">Refresh</BaseButton>
-        <BaseButton size="sm" :disabled="!sorted.length" @click="exportSpreadsheet">Export spreadsheet</BaseButton>
+        <BaseButton size="sm" variant="secondary" :disabled="!sorted.length" @click="exportSpreadsheet">Export spreadsheet</BaseButton>
+        <BaseButton size="sm" :loading="publishingAll" :disabled="!requestedResults.length" @click="publishRequested">
+          Release requested{{ requestedResults.length ? ` (${requestedResults.length})` : '' }}
+        </BaseButton>
       </div>
     </section>
 
@@ -455,6 +521,7 @@ onMounted(load)
           <thead>
             <tr>
               <th><button class="sort" @click="sortBy('name')">Student {{ arrow('name') }}</button></th>
+              <th>Release</th>
               <th class="num"><button class="sort" @click="sortBy('attendance')">Attendance {{ arrow('attendance') }}</button></th>
               <th class="num"><button class="sort" @click="sortBy('quiz')">Quiz {{ arrow('quiz') }}</button></th>
               <th class="num"><button class="sort" @click="sortBy('project')">Project {{ arrow('project') }}</button></th>
@@ -468,6 +535,11 @@ onMounted(load)
                 <td>
                   <span class="name">{{ r.student.full_name }}</span>
                   <span class="faint matric">{{ r.student.matric_number }}</span>
+                </td>
+                <td>
+                  <span class="badge" :class="r.student.result_released ? 'success' : (r.student.result_release_requested ? 'brand' : 'faint-badge')">
+                    {{ releaseLabel(r.student) }}
+                  </span>
                 </td>
                 <td class="num">
                   {{ r.attendance ?? '—' }}<span class="faint">/{{ ATTENDANCE_MAX }}</span>
@@ -483,7 +555,7 @@ onMounted(load)
                 </td>
               </tr>
               <tr v-if="expanded === r.student.id" class="detail">
-                <td colspan="6">
+                <td colspan="7">
                   <div class="detail-grid">
                     <div>
                       <span class="d-label">Attendance</span>
@@ -507,6 +579,23 @@ onMounted(load)
 
                   <div v-if="editing !== r.student.id" class="edit-bar">
                     <BaseButton size="sm" variant="secondary" @click.stop="startEdit(r)">Edit marks</BaseButton>
+                    <BaseButton
+                      v-if="r.student.result_released"
+                      size="sm"
+                      variant="ghost"
+                      :loading="publishingId === r.student.id"
+                      @click.stop="withdrawOne(r)"
+                    >
+                      Withdraw result
+                    </BaseButton>
+                    <BaseButton
+                      v-else
+                      size="sm"
+                      :loading="publishingId === r.student.id"
+                      @click.stop="publishOne(r)"
+                    >
+                      Release result to student
+                    </BaseButton>
                   </div>
 
                   <form v-else class="edit-form" @click.stop @submit.prevent="saveEdit(r)">

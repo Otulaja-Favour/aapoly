@@ -104,6 +104,23 @@ export async function markPaidByMatric(matricNumbers, method) {
   )
 }
 
+/* -------------------------------------------------------------- result release */
+
+/**
+ * The lecturer-in-charge releases results → raises a request for the admin to
+ * approve. Nothing is shown to the student yet.
+ */
+export async function requestResultRelease(studentIds) {
+  if (!studentIds.length) return []
+  return updateStudents(studentIds, { result_release_requested: true })
+}
+
+/** The admin approves → the result becomes visible to the students. */
+export async function publishResults(studentIds) {
+  if (!studentIds.length) return []
+  return updateStudents(studentIds, { result_released: true, result_release_requested: false })
+}
+
 /* -------------------------------------------------------------------- groups */
 
 export async function listGroups() {

@@ -2,7 +2,15 @@
 import { computed, onMounted, ref } from 'vue'
 import ConfigNotice from '@/components/ConfigNotice.vue'
 import StatCard from '@/components/StatCard.vue'
-import { listGroups, listProjects, listSettings, listStudents, setSetting } from '@/lib/api'
+import {
+  listGroups,
+  listProjects,
+  listSettings,
+  listStudents,
+  publishResults,
+  setSetting,
+  updateStudent
+} from '@/lib/api'
 import { PROJECTS } from '@/data/projects'
 import { toast } from '@/lib/toast'
 
@@ -34,6 +42,13 @@ const paidToday = computed(() => {
   return students.value.filter((s) => s.paid_at && new Date(s.paid_at).getTime() >= since).length
 })
 const certReady = computed(() => students.value.filter((s) => s.certificate_approved).length)
+/** Results the lecturer has released that are waiting for admin approval. */
+const releaseRequests = computed(() =>
+  students.value.filter((s) => s.result_release_requested && !s.result_released)
+)
+const resultsReleased = computed(() => students.value.filter((s) => s.result_released).length)
+const approving = ref(false)
+const approvingId = ref(null)
 const projectName = (id) => projects.value.find((p) => p.id === id)?.name || '—'
 const groupSize = (id) => students.value.filter((s) => s.group_id === id).length
 
@@ -127,6 +142,39 @@ async function saveCertSettings() {
     toast.error(err.message || 'Could not save certificate settings.')
   }
 }
+
+/** Approves the lecturer's release → the result becomes visible to the student. */
+async function approveResult(student) {
+  approvingId.value = student.id
+  try {
+    await updateStudent(student.id, { result_released: true, result_release_requested: false })
+    student.result_released = true
+    student.result_release_requested = false
+    toast.success(`Result released for ${student.full_name}.`)
+  } catch (err) {
+    toast.error(err.message || 'Could not release the result.')
+  } finally {
+    approvingId.value = null
+  }
+}
+
+async function approveAllResults() {
+  if (!releaseRequests.value.length) return
+  approving.value = true
+  const targets = releaseRequests.value
+  try {
+    await publishResults(targets.map((s) => s.id))
+    for (const s of targets) {
+      s.result_released = true
+      s.result_release_requested = false
+    }
+    toast.success(`${targets.length} result${targets.length === 1 ? '' : 's'} released to students.`)
+  } catch (err) {
+    toast.error(err.message || 'Could not release the results.')
+  } finally {
+    approving.value = false
+  }
+}
 </script>
 
 <template>
@@ -139,6 +187,12 @@ async function saveCertSettings() {
       <StatCard label="Paid today" :value="paidToday" accent="success" hint="approvals made today" />
       <StatCard label="Groups" :value="groups.length" accent="muted" hint="generated so far" />
       <StatCard label="Certificates" :value="certReady" accent="muted" hint="released to students" />
+      <StatCard
+        label="Results released"
+        :value="resultsReleased"
+        accent="muted"
+        :hint="releaseRequests.length ? `${releaseRequests.length} awaiting approval` : 'none awaiting approval'"
+      />
     </section>
 
     <section class="actions">
@@ -162,6 +216,32 @@ async function saveCertSettings() {
         <p class="muted">Review the projects that can be handed out.</p>
         <span class="cta">Open →</span>
       </RouterLink>
+    </section>
+
+    <section v-if="releaseRequests.length" class="card release-card">
+      <div class="table-head">
+        <div>
+          <h3>Results awaiting your approval</h3>
+          <p class="muted release-hint">
+            The lecturer released these results. Approve to make them visible to the students.
+          </p>
+        </div>
+        <button type="button" class="approve-all" :disabled="approving" @click="approveAllResults">
+          {{ approving ? 'Releasing…' : `Approve all (${releaseRequests.length})` }}
+        </button>
+      </div>
+      <ul class="release-list">
+        <li v-for="s in releaseRequests" :key="s.id">
+          <span class="r-who">
+            <span class="r-name">{{ s.full_name }}</span>
+            <span class="faint r-matric">{{ s.matric_number }}</span>
+          </span>
+          <span class="badge brand">Requested</span>
+          <button type="button" class="approve" :disabled="approvingId === s.id" @click="approveResult(s)">
+            {{ approvingId === s.id ? '…' : 'Approve' }}
+          </button>
+        </li>
+      </ul>
     </section>
 
     <section v-if="groups.length" class="card table-card">
@@ -352,6 +432,61 @@ async function saveCertSettings() {
 .badge.success {
   background: var(--success-soft, #e3f7e8);
   color: var(--success, #1a7f37);
+}
+
+.release-card {
+  padding: 20px 22px;
+}
+.release-hint {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+}
+.approve-all,
+.approve {
+  border: none;
+  border-radius: var(--radius);
+  background: var(--brand);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+.approve-all {
+  padding: 9px 16px;
+  font-size: 13.5px;
+}
+.approve {
+  padding: 6px 14px;
+  font-size: 13px;
+}
+.approve-all:disabled,
+.approve:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.release-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.release-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.r-who {
+  display: flex;
+  flex-direction: column;
+  margin-right: auto;
+  line-height: 1.35;
+}
+.r-name {
+  font-weight: 600;
+  font-size: 14.5px;
+}
+.r-matric {
+  font-size: 12.5px;
 }
 
 .cert-settings {
