@@ -11,7 +11,8 @@ import {
   listStudents,
   seedProjects,
   setGroupProjectApproved,
-  updateStudent
+  updateStudent,
+  updateStudents
 } from '@/lib/api'
 import { buildGroups } from '@/lib/grouping'
 import { isLastYear } from '@/lib/departments'
@@ -211,6 +212,87 @@ async function saveStudentScore(student) {
   }
 }
 
+// Bulk "give every student the same participation & contribution" helper.
+// Targets are the students already placed in published groups.
+const groupedStudents = computed(() => students.value.filter((s) => s.group_id))
+const participationPart = PROJECT_PARTS.find((p) => p.key === 'project_participation')
+const contributionPart = PROJECT_PARTS.find((p) => p.key === 'project_contribution')
+
+const bulkParticipation = ref('')
+const bulkContribution = ref('')
+const applyingBulk = ref(false)
+
+/** Blank → null (leave unchanged), out of range → undefined (reject), else the rounded mark. */
+function parseBulkMark(raw, max) {
+  if (raw === '' || raw === null || raw === undefined) return null
+  const n = Math.round(Number(raw))
+  if (!Number.isFinite(n) || n < 0 || n > max) return undefined
+  return n
+}
+
+async function applyBulkMarks() {
+  const p = parseBulkMark(bulkParticipation.value, participationPart.max)
+  const c = parseBulkMark(bulkContribution.value, contributionPart.max)
+  if (p === undefined) {
+    toast.error(`Participation must be between 0 and ${participationPart.max}.`)
+    return
+  }
+  if (c === undefined) {
+    toast.error(`Contribution must be between 0 and ${contributionPart.max}.`)
+    return
+  }
+  if (p === null && c === null) {
+    toast.error('Enter a participation and/or contribution mark to apply.')
+    return
+  }
+  const targets = groupedStudents.value
+  if (!targets.length) {
+    toast.error('No students in published groups yet.')
+    return
+  }
+
+  // Work out each student's next values and /40 total, then batch by identical
+  // fields so we send as few requests as possible.
+  const updates = targets.map((student) => {
+    const nextP = p === null ? student.project_participation ?? null : p
+    const nextC = c === null ? student.project_contribution ?? null : c
+    return {
+      student,
+      fields: {
+        project_participation: nextP,
+        project_contribution: nextC,
+        project_score: projectMark({ ...student, project_participation: nextP, project_contribution: nextC })
+      }
+    }
+  })
+
+  const batches = new Map()
+  for (const update of updates) {
+    const key = JSON.stringify(update.fields)
+    if (!batches.has(key)) batches.set(key, { fields: update.fields, ids: [] })
+    batches.get(key).ids.push(update.student.id)
+  }
+
+  applyingBulk.value = true
+  try {
+    await Promise.all([...batches.values()].map((b) => updateStudents(b.ids, b.fields)))
+    for (const update of updates) {
+      Object.assign(update.student, update.fields)
+      delete scoreDrafts.value[draftKey(update.student, participationPart)]
+      delete scoreDrafts.value[draftKey(update.student, contributionPart)]
+    }
+    bulkParticipation.value = ''
+    bulkContribution.value = ''
+    toast.success(
+      `Participation & contribution applied to ${updates.length} student${updates.length === 1 ? '' : 's'}.`
+    )
+  } catch (err) {
+    toast.error(err.message || 'Could not apply the marks.')
+  } finally {
+    applyingBulk.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -288,6 +370,42 @@ onMounted(load)
         <div>
           <h3>Published groups</h3>
           <p class="muted">Live for students right now.</p>
+        </div>
+      </div>
+
+      <div class="bulk-bar">
+        <div class="bulk-copy">
+          <strong>Bulk participation &amp; contribution</strong>
+          <span class="muted">
+            Apply one mark to every student in the published groups. Leave a field blank to keep existing marks.
+          </span>
+        </div>
+        <div class="bulk-fields">
+          <label class="part">
+            <span class="part-label">Participation</span>
+            <input
+              v-model="bulkParticipation"
+              type="number"
+              min="0"
+              :max="participationPart.max"
+              class="input score-field"
+              placeholder="—"
+            />
+          </label>
+          <label class="part">
+            <span class="part-label">Contribution</span>
+            <input
+              v-model="bulkContribution"
+              type="number"
+              min="0"
+              :max="contributionPart.max"
+              class="input score-field"
+              placeholder="—"
+            />
+          </label>
+          <BaseButton :loading="applyingBulk" @click="applyBulkMarks">
+            Apply to all ({{ groupedStudents.length }})
+          </BaseButton>
         </div>
       </div>
       <div class="group-grid">
@@ -403,6 +521,39 @@ onMounted(load)
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.bulk-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 220px;
+  flex: 1;
+}
+.bulk-copy strong {
+  font-size: 14.5px;
+  font-family: var(--font-heading);
+}
+.bulk-copy span {
+  font-size: 13px;
+}
+.bulk-fields {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .group-grid {
