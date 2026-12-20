@@ -23,7 +23,7 @@ export const PROJECT_MAX = 40
 export const TOTAL_MAX = ATTENDANCE_MAX + QUIZ_MAX + PROJECT_MAX
 
 /** Overall mark (out of TOTAL_MAX) needed to pass the programme. */
-export const PASS_MARK = 50
+export const PASS_MARK = 40
 
 /** The four presentation criteria that make up the project mark. */
 export const PROJECT_PARTS = [
